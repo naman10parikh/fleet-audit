@@ -27,7 +27,8 @@ def default_ref(path: Path, head: bool = False) -> str:
     if head:
         return "HEAD"
     remote = out(["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], path).strip()
-    return remote or "HEAD"
+    known = remote and out(["git", "rev-parse", "--verify", "--quiet", f"{remote}^{{commit}}"], path)
+    return remote if known else "HEAD"  # origin/HEAD can name a branch that was renamed and pruned
 
 
 def tree(path: Path, ref: str) -> list[str]:
