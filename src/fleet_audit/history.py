@@ -18,7 +18,7 @@ from .scrub import patterns, python_regex, scrub
 
 
 def paths_in_history(mirror: Path) -> set[str]:
-    return set(run(["git", "log", "--all", "--format=", "--name-only"], mirror).stdout.split("\n")) - {""}
+    return set(run(["git", "-c", "core.quotePath=false", "log", "--all", "--format=", "--name-only"], mirror).stdout.split("\n")) - {""}
 
 
 def plan(source: str, patterns_file: str | Path, out_dir: str | Path, facts: dict | None = None) -> dict:
@@ -27,7 +27,7 @@ def plan(source: str, patterns_file: str | Path, out_dir: str | Path, facts: dic
         return {"source": source, "error": "git filter-repo is not installed (pip install git-filter-repo)"}
     facts = facts or {}
     name = Path(source.rstrip("/")).name.removesuffix(".git")
-    base = Path(out_dir).expanduser()
+    base = Path(out_dir).expanduser().resolve()  # filter-repo runs inside the mirror and reads files from here
     base.mkdir(parents=True, exist_ok=True)
     mirror = base / f"{name}.git"
     if mirror.exists():
@@ -61,4 +61,5 @@ def plan(source: str, patterns_file: str | Path, out_dir: str | Path, facts: dic
     after = scrub(mirror, patterns_file)
     return {"source": source, "mirror": str(mirror), "commits_before": before, "commits_after": count(),
             "internal_dropped": dropped, "internal_not_in_history": sorted(set(internal) - set(dropped)),
-            "after": {k: after.get(k) for k in ("tree", "history_commits", "message_commits", "secrets", "clean")}}
+            "after": {k: after.get(k) for k in ("tree", "history_commits", "history_unchecked", "message_commits",
+                                                "secrets", "clean")}}

@@ -9,8 +9,9 @@ import subprocess
 from pathlib import Path
 
 
-def run(cmd: list[str], cwd: str | Path | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+def run(cmd: list[str], cwd: str | Path | None = None, errors: str = "replace") -> subprocess.CompletedProcess:
+    # git prints file contents and old commit messages as they are, and not all of them are UTF-8
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors=errors)
 
 
 def out(cmd: list[str], cwd: str | Path | None = None) -> str:

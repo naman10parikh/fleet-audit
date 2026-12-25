@@ -26,7 +26,21 @@ except ImportError:  # running from a clone or the plugin folder: use the source
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     from fleet_audit.scrub import scrub
 
-PUSH = re.compile(r"(^|[;&|(\s])git(\s+-C\s+\S+)?\s+push\b")
+PUSH = re.compile(r"""(?:^|[;&|(\s])git(?:\s+-C\s+("[^"]+"|'[^']+'|\S+))?\s+push\b""")
+CD = re.compile(r"""(?:^|[;&|(\s])cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)\s*(?=&&|\|\||;|\n)""")
+
+
+def folders(command: str, cwd: Path) -> list[Path]:
+    """The session's folder, then the folder of each push: after every `cd` before it, and with its own -C."""
+    found = [cwd]
+    for push in PUSH.finditer(command):
+        where = cwd
+        steps = [cd[1] for cd in CD.finditer(command, 0, push.end())] + ([push[1]] if push[1] else [])
+        for step in steps:
+            where = where / os.path.expanduser(step.strip("\"'"))
+        if where.is_dir():
+            found.append(where)
+    return found
 
 
 def main() -> int:
@@ -38,19 +52,20 @@ def main() -> int:
     if payload.get("tool_name", "Bash") != "Bash" or not PUSH.search(command):
         return 0
     cwd = Path(payload.get("cwd") or os.getcwd())
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True).stdout.strip()
-    if not top:
-        return 0
-    patterns = Path(os.environ.get("FLEET_AUDIT_PATTERNS") or Path(top) / ".fleet-audit" / "scrub-patterns.txt")
-    if not patterns.expanduser().is_file():
-        return 0
-    result = scrub(top, patterns, head=True, tree_only=True)
-    if result.get("clean", True):
-        return 0
-    hits = "; ".join(f"{k} in {', '.join(sorted(v))}" for k, v in result["tree"].items())
-    print(f"fleet-audit blocked this push: the committed tree matches scrub patterns ({hits}). Remove those lines, "
-          "commit, and push again. The matched text is not shown.", file=sys.stderr)
-    return 2
+    tops = [subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=folder, capture_output=True, text=True).stdout.strip()
+            for folder in folders(command, cwd)]
+    for top in dict.fromkeys(t for t in tops if t):
+        patterns = Path(os.environ.get("FLEET_AUDIT_PATTERNS") or Path(top) / ".fleet-audit" / "scrub-patterns.txt")
+        if not patterns.expanduser().is_file():
+            continue
+        result = scrub(top, patterns, head=True, tree_only=True)
+        if result.get("clean", True):
+            continue
+        hits = "; ".join(f"{k} in {', '.join(sorted(v))}" for k, v in result["tree"].items())
+        print(f"fleet-audit blocked this push: the committed tree of {Path(top).name} matches scrub patterns ({hits}). "
+              "Remove those lines, commit, and push again. The matched text is not shown.", file=sys.stderr)
+        return 2
+    return 0
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ shared without repeating what it found. One pattern per line:
 
 from __future__ import annotations
 
+import codecs
 import json
 import re
 import shutil
@@ -40,7 +41,7 @@ def patterns(file: str | Path) -> list[Pattern]:
     if not path.is_file():
         raise FileNotFoundError(f"no patterns file at {path}")
     out = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8-sig").splitlines():  # some editors save a byte order mark first
         if not line.strip() or line.startswith("#"):
             continue
         cs = line.startswith("CS ")
@@ -62,8 +63,9 @@ def _ere_token(m: re.Match) -> str:
         hyphen = "-" if r"\-" in tok else ""
         tok = re.sub(r"\\.", lambda k: "" if k[0] == r"\-" else CLASSES.get(k[0], k[0]), tok)
         return tok if tok.endswith("-]") else tok[:-1] + hyphen + "]"
-    if tok == r"\d" or (sys.platform == "darwin" and tok in CLASSES):
-        return f"[{CLASSES[tok]}]"
+    low = tok.lower()  # \D, \S and \W are the same classes, negated
+    if low == r"\d" or (sys.platform == "darwin" and low in CLASSES):
+        return f"[{'' if tok == low else '^'}{CLASSES[low]}]"
     return tok
 
 
@@ -89,9 +91,13 @@ def python_regex(pat: str, cs: bool) -> str:
     return pat if cs or pat.startswith("(?i)") else "(?i)" + pat
 
 
+# an old message can be Latin-1: read such a byte as its letter, so a pattern with an accent still matches
+codecs.register_error("as-latin-1", lambda e: (e.object[e.start:e.end].decode("latin-1"), e.end))
+
+
 def messages(path: Path) -> list[str]:
     """Every commit message on every ref: going public publishes them too."""
-    text = run(["git", "log", "--all", "--format=%B%x1e"], path).stdout
+    text = run(["git", "log", "--all", "--format=%B%x1e"], path, errors="as-latin-1").stdout
     return [m for m in text.split("\x1e") if m.strip()]
 
 
@@ -130,6 +136,7 @@ def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_
         return {"name": path.name, "error": "not a git repository"}
     ref = default_ref(path, head)
     tree, history, subjects = {}, {}, {}
+    unchecked: list[str] = []
     msgs = [] if tree_only else messages(path)
     for i, p in enumerate(patterns(patterns_file), 1):
         flags = ["-I", "-c", "-P"] + ([] if p.case_sensitive else ["-i"])  # Perl regexes: \b and \d work everywhere
@@ -139,8 +146,12 @@ def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_
             tree[f"p{i}"] = files
         if tree_only:
             continue
-        log = ["git", "log", "--all", "--format=%h", "-E", f"-G{ere(p.regex)}"]
-        n = len(run(log + ([] if p.case_sensitive else ["--regexp-ignore-case"]), path).stdout.split())
+        # -m: without it git log makes no diff for a merge commit, so text added in one is never seen
+        log = ["git", "log", "--all", "-m", "--format=%h", "-E", f"-G{ere(p.regex)}"]
+        r = run(log + ([] if p.case_sensitive else ["--regexp-ignore-case"]), path)
+        if r.returncode or "(?" in ERE_TOKEN.sub("x", p.regex):  # POSIX has no (?=, (?<= or (?i): nobody looked
+            unchecked.append(f"p{i}")
+        n = len(set(r.stdout.split()))
         if n:
             history[f"p{i}"] = n
         rx = re.compile(python_regex(p.regex, p.case_sensitive), re.M)  # ^ and $ match on each line, as in git grep
@@ -150,10 +161,10 @@ def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_
     result = {"name": path.name, "ref": ref, "tree": tree}
     if tree_only:
         return result | {"tree_only": True, "clean": not tree}
-    result |= {"history_commits": history, "message_commits": subjects}
+    result |= {"history_commits": history, "history_unchecked": unchecked, "message_commits": subjects}
     leaks = {"secrets": None, "secret_rules": [], "gitleaks": "skipped"} if skip_leaks else gitleaks(path, ref)
     result |= leaks
-    result["clean"] = (not tree and not history and not subjects and not leaks["secrets"]
+    result["clean"] = (not tree and not history and not unchecked and not subjects and not leaks["secrets"]
                        and leaks.get("gitleaks") != "failed")
     return result
 
@@ -168,6 +179,8 @@ def line(r: dict) -> str:
     hist = " ".join(f"{k}:{v}" for k, v in r["history_commits"].items()) or "0"
     if r["message_commits"]:
         hist += " msg " + " ".join(f"{k}:{v}" for k, v in r["message_commits"].items())
+    if r.get("history_unchecked"):
+        hist += " unchecked " + " ".join(r["history_unchecked"])
     secrets = r.get("gitleaks") or r["secrets"]
     return (f'{r["name"]:<22} {"CLEAN" if r["clean"] else "DIRTY":<6} tree {tree:<20} history {hist:<20} '
             f"secrets {secrets}")

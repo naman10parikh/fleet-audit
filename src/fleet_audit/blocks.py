@@ -13,7 +13,8 @@ from .scan import licence_kind
 COMPONENTS = ["Identity", "Memory", "Skills", "Tools/CLIs", "Hooks", "Sub-agents", "MCPs", "Dispatch", "Evals",
               "Observability", "Sandbox/Infra", "RSI / open-endedness"]
 LABEL = {"RSI / open-endedness": "Self-improvement"}
-HYGIENE = {"LICENSE": ["LICENSE", "LICENSE.md", "LICENSE.txt"], "SECURITY.md": ["SECURITY.md", ".github/SECURITY.md"],
+HYGIENE = {"LICENSE": ["LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "LICENCE.md", "LICENCE.txt"],
+           "SECURITY.md": ["SECURITY.md", ".github/SECURITY.md"],
            "CONTRIBUTING.md": ["CONTRIBUTING.md", ".github/CONTRIBUTING.md"],
            "CODE_OF_CONDUCT.md": ["CODE_OF_CONDUCT.md", ".github/CODE_OF_CONDUCT.md"]}
 AGENT_KINDS = ("component", "employee", "product", "tool")  # kinds that ship a plugin, an extension and a card
