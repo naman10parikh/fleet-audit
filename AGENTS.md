@@ -87,6 +87,7 @@ test uncommitted changes. CI also runs all three.
 
 ## What not to do
 
+- Do not delete a folder you did not make. Put scratch files in a new folder from `mktemp -d`, because other sessions share `$TMPDIR`.
 - Do not put a real patterns file in any repository, and never paste a scrub's matched text anywhere.
 - Do not run the kit without `--dry-run` in a repository you do not know.
 - Do not push a rewritten history, force-push, or change a repository's visibility on your own; those wait for the

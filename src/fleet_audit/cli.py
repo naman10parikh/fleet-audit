@@ -94,7 +94,13 @@ def parser() -> argparse.ArgumentParser:
 
 
 def facts_for(name: str, folder: str | None) -> dict:
-    return load_facts(Path(folder) / f"{name}.json") if folder and (Path(folder) / f"{name}.json").exists() else {}
+    if not folder:
+        return {}
+    base = Path(folder).expanduser()
+    if not base.is_dir():
+        raise FileNotFoundError(f"no facts folder at {base}")
+    file = base / f"{name}.json"
+    return load_facts(file) if file.exists() else {}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -177,7 +183,7 @@ def run(args: argparse.Namespace) -> tuple[int, dict]:
         return 0, {"files": len(actions), "dry_run": args.dry_run}
     if args.cmd == "history":
         out = args.out or tempfile.mkdtemp(prefix="fleet-audit-history-")
-        results = [plan(s, args.patterns, out, facts_for(Path(s.rstrip("/")).name.removesuffix(".git"), args.facts_dir))
+        results = [plan(s, args.patterns, out, facts_for(Path(s).absolute().name.removesuffix(".git"), args.facts_dir))
                    for s in args.sources]
         print(json.dumps(results, indent=1))
         print(f"mirrors in {out}; nothing was pushed")

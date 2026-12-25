@@ -34,6 +34,8 @@ def count(files: list[str], pattern: str) -> int:
 
 
 def licence_kind(text: str) -> str:
+    if re.search(r"business source licen[cs]e|boost software licen[cs]e", text, re.I):
+        return "other"  # they name Apache as a later licence, or share MIT's first words
     if "MIT License" in text or "Permission is hereby granted" in text:
         return "MIT"
     if "Apache License" in text:
