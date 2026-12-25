@@ -50,14 +50,33 @@ def patterns(file: str | Path) -> list[Pattern]:
     return out
 
 
+CLASSES = {r"\d": "0-9", r"\s": "[:space:]", r"\w": "[:alnum:]_"}
+ERE_TOKEN = re.compile(r"\\.|\(\?:|\[\^?\]?(?:\[:\w+:\]|\\.|[^\]\\])*\]")  # an escape, (?: or a whole [...]
+
+
+def _ere_token(m: re.Match) -> str:
+    tok = m[0]
+    if tok == "(?:":
+        return "("
+    if tok.startswith("["):  # POSIX has no escapes inside [...]; a literal hyphen goes last
+        hyphen = "-" if r"\-" in tok else ""
+        tok = re.sub(r"\\.", lambda k: "" if k[0] == r"\-" else CLASSES.get(k[0], k[0]), tok)
+        return tok if tok.endswith("-]") else tok[:-1] + hyphen + "]"
+    if tok == r"\d" or (sys.platform == "darwin" and tok in CLASSES):
+        return f"[{CLASSES[tok]}]"
+    return tok
+
+
 def ere(pat: str) -> str:
     """`git log -G` reads POSIX extended regexes. macOS uses BSD regex, which has no \\b, \\d, \\s or \\w, so a
-    pattern using them would never match there; translate them. Other platforms take them as they are."""
+    pattern using them would never match there; translate them. Everywhere,
+    \\d, the classes inside [...] and (?:...) are Perl's alone, so they are always translated."""
+    pat = ERE_TOKEN.sub(_ere_token, pat)
     if sys.platform != "darwin":
         return pat
     pat = re.sub(r"\\b(?=[\w(\[])", "[[:<:]]", pat)
     pat = re.sub(r"(?<=[\w)\]+*?}])\\b", "[[:>:]]", pat)
-    return pat.replace(r"\d", "[0-9]").replace(r"\s", "[[:space:]]").replace(r"\w", "[[:alnum:]_]")
+    return pat
 
 
 def python_regex(pat: str, cs: bool) -> str:
@@ -91,12 +110,14 @@ def gitleaks(path: Path, ref: str) -> dict:
         report = Path(tmp) / "report.json"
         r = run(["gitleaks", "git", "--no-banner", "--redact", "-f", "json", "-r", str(report), *extra, str(path)])
         if "unknown command" in (r.stderr + r.stdout):
-            run(["gitleaks", "detect", "--no-banner", "--redact", "-f", "json", "-r", str(report), "-s", str(path),
-                 "--log-opts=--all", *extra])
+            r = run(["gitleaks", "detect", "--no-banner", "--redact", "-f", "json", "-r", str(report), "-s", str(path),
+                     "--log-opts=--all", *extra])
         try:
-            leaks = json.loads(report.read_text() or "[]") if report.exists() else []
+            leaks = (json.loads(report.read_text() or "[]") or []) if report.exists() else None
         except ValueError:
-            leaks = []
+            leaks = None
+    if leaks is None or (r.returncode and not leaks):  # it did not finish, so nobody looked for secrets
+        return {"secrets": None, "secret_rules": [], "gitleaks": "failed"}
     return {"secrets": len(leaks), "secret_rules": sorted({f'{x.get("RuleID")}:{x.get("File")}' for x in leaks})[:40]}
 
 
@@ -122,7 +143,7 @@ def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_
         n = len(run(log + ([] if p.case_sensitive else ["--regexp-ignore-case"]), path).stdout.split())
         if n:
             history[f"p{i}"] = n
-        rx = re.compile(python_regex(p.regex, p.case_sensitive))
+        rx = re.compile(python_regex(p.regex, p.case_sensitive), re.M)  # ^ and $ match on each line, as in git grep
         m = sum(1 for msg in msgs if rx.search(msg))
         if m:
             subjects[f"p{i}"] = m
@@ -132,7 +153,8 @@ def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_
     result |= {"history_commits": history, "message_commits": subjects}
     leaks = {"secrets": None, "secret_rules": [], "gitleaks": "skipped"} if skip_leaks else gitleaks(path, ref)
     result |= leaks
-    result["clean"] = not tree and not history and not subjects and not leaks["secrets"]
+    result["clean"] = (not tree and not history and not subjects and not leaks["secrets"]
+                       and leaks.get("gitleaks") != "failed")
     return result
 
 
