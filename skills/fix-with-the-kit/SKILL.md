@@ -21,7 +21,8 @@ An audit shows gaps the kit can fill, or a new repository needs the standard fil
 4. **Write the README body around the blocks:** two or three plain sentences on what it is and who it is for, a
    Quick start with commands you ran, and how it works.
 5. **Run it again** after you update the facts file. The blocks are replaced in place, never duplicated.
-6. **Commit by explicit path,** then run `fleet-audit check <path>` again.
+6. **Commit by explicit path,** then run `fleet-audit check <path> --head`. Without `--head` the check reads the
+   remote's default branch when it is known, so it does not see your new local commit.
 
 ## Output
 

@@ -19,9 +19,12 @@ repositories stands.
    the scrub.
 3. **Many repositories:** `fleet-audit report <path> ... --facts-dir <folder> --out readiness.md`, or
    `fleet-audit scan --owner <owner> --clones <folder> --out scan.json` for everything an owner has.
-4. **Split the work:** lines marked "the kit writes it" are one command away (the fix-with-the-kit skill). The rest
+4. **Split the work:** gaps the kit can fill are one command away (the fix-with-the-kit skill). `fleet-audit report`
+   marks them "the kit writes it", and `fleet-audit check --json` gives them `"kit": true`. The plain check does not
+   mark them. The rest
    need writing by hand: AGENTS.md, skills, a hook, an MCP server, evals.
-5. **Check again after the fixes are committed.** The check reads committed state.
+5. **Check again after the fixes are committed,** with `--head` until they are pushed. The check reads committed
+   state: the remote's default branch when it is known, or your local HEAD with `--head`.
 
 ## Output
 

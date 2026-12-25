@@ -98,6 +98,8 @@ It prints one line per check (pass; MISSING, with the fix; or unknown) and ends 
 repository it ends with `fleet-audit: 22 pass, 0 missing, 4 unknown`: offline, the description check needs gh, the
 scrub check needs a patterns file, and two checks need a facts file.
 
+The next commands need fleet-audit installed: `uv tool install git+https://github.com/naman10parikh/fleet-audit`.
+
 Before a repository goes public, scrub it with your own patterns, kept outside every repository
 (`scrub-patterns.example.txt` shows the format):
 
@@ -160,7 +162,7 @@ to one issue. It never commits; a person makes every change.
 ```text
 fleet-audit check [path] [--facts FILE] [--kind KIND] [--patterns FILE] [--head] [--offline] [--json]
 fleet-audit scan [path ...] [--owner OWNER] [--clones DIR] [--out FILE] [--head] [--offline]
-fleet-audit report path ... [--facts-dir DIR] [--kind KIND] [--out FILE]
+fleet-audit report path ... [--facts-dir DIR] [--kind KIND] [--out FILE] [--head] [--offline]
 fleet-audit scrub path ... --patterns FILE [--head] [--tree] [--no-leaks] [--out FILE]
 fleet-audit kit [path] --facts FILE --owner OWNER --author NAME [--dry-run]
 fleet-audit history source ... --patterns FILE [--facts-dir DIR] [--out DIR]

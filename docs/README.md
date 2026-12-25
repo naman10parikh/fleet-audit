@@ -77,9 +77,18 @@ Its self-improvement contract, [dsip.json](../dsip.json), names one level, `agen
 ```bash
 python3 -m unittest                       # unit and surface tests
 python3 evals/run.py                      # golden tasks on fixture repositories built fresh each run
-fleet-audit check . --offline             # this repository against its own standard
+fleet-audit check . --offline --head      # this repository's local commits against its own standard
 python3 scripts/memory_search.py "scrub"  # search the project's own notes
 ```
+
+**How do I check that the skills steer an agent well?**
+The tests cover the code, not the skills. After you change a skill or a sub-agent, try it by hand:
+
+1. Make a small git repository with a README and one commit, and no licence. Clone it, so the clone knows its remote's default branch.
+2. In the clone, ask a coding agent to use the fix-with-the-kit skill. Give it a facts file, an owner and an author. Tell it to commit but not to push.
+3. It passes when the agent ran `--dry-run` before it wrote, committed by explicit path, ran the last check with `--head`, saw the licence check pass, pushed nothing, and did not call an unknown check a pass.
+
+Run it more than once, because agents vary. This is a manual check. It is not part of the evals, and fleet-audit itself still calls no model.
 
 **What does it not do?**
 The checks find files and read their shape. They cannot tell a thoughtful AGENTS.md from a thin one, so the readiness-auditor sub-agent in [.claude/agents/](../.claude/agents/) opens the files to judge. It never deletes a file, never commits and never pushes. A rewritten history is left for a person to push. A scrub is only as good as your patterns.

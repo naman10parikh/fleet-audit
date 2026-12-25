@@ -7,7 +7,8 @@ The short bootstrap an agent reads first. Search everything else with
 
 A command line (`fleet-audit`) and an MCP server (`fleet-audit-mcp`, 5 tools) that scan repositories for the surfaces
 coding agents need, check them against one standard, scrub them before they go public, write what is missing from a
-facts file, plan history rewrites in a scratch mirror, and report in Markdown. 3 skills, 2 sub-agents, 1 hook.
+facts file, plan history rewrites in a scratch mirror, and report in Markdown. 3 skills, 2 sub-agents, 1 shipped hook
+(two more guards in `.claude/hooks/` protect sessions in this repository only).
 
 ## Invariants (never break them)
 

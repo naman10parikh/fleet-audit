@@ -30,7 +30,7 @@ Without a clone: `uvx --from git+https://github.com/naman10parikh/fleet-audit fl
 | --- | --- |
 | `fleet-audit check [path] [--facts FILE] [--kind KIND] [--patterns FILE] [--head] [--offline] [--json]` | The checks for one repository. Exit 1 when one is missing. |
 | `fleet-audit scan [path ...] [--owner OWNER] [--clones DIR] [--out FILE] [--head] [--offline]` | Measure local clones, or every repository of a GitHub owner. |
-| `fleet-audit report path ... [--facts-dir DIR] [--kind KIND] [--out FILE]` | One Markdown page over many repositories. |
+| `fleet-audit report path ... [--facts-dir DIR] [--kind KIND] [--out FILE] [--head] [--offline]` | One Markdown page over many repositories. |
 | `fleet-audit scrub path ... --patterns FILE [--head] [--tree] [--no-leaks] [--out FILE]` | Patterns, history, messages and secrets. Exit 1 when any is dirty. |
 | `fleet-audit kit [path] --facts FILE --owner OWNER --author NAME [--dry-run]` | Write what is missing. It never deletes and never commits. |
 | `fleet-audit history source ... --patterns FILE [--facts-dir DIR] [--out DIR]` | Rewrite a scratch mirror and scrub it. It pushes nothing. |
@@ -38,8 +38,13 @@ Without a clone: `uvx --from git+https://github.com/naman10parikh/fleet-audit fl
 | `fleet-audit runs [--last N]` | The run log. |
 | `fleet-audit --help`, `fleet-audit --version` | Print help or the version, and nothing else. |
 
-Exit codes: 0 success; 1 a missing check, a dirty scrub or a history plan that is not clean; 2 a usage error (a
-missing patterns file, facts file or repository).
+`check`, `scan`, `report` and the tree part of `scrub` read the remote's default branch when it is known. Add `--head`
+to read your local commits. Uncommitted files never count.
+
+Exit codes: 0 success; 1 a missing check, a dirty scrub, or a history plan that failed or is not clean; 2 an error,
+such as a missing patterns or facts file. A path that is not a repository gives 2 from `check` and 1 from `scrub`.
+`scan` prints the error and `report` skips the path with no message, and both still exit 0. So check that a report
+lists every repository you named.
 
 ## The MCP server (`fleet-audit-mcp`, stdio)
 
@@ -68,6 +73,18 @@ does exactly that. Tools:
 - **A patterns file** for the scrub, kept outside every repository. `scrub-patterns.example.txt` shows the format.
 - **A facts file** per repository for the kit and the facts-based checks. `facts.example.json` shows the keys.
 
+## Verify a change
+
+Run from the repository root:
+
+```bash
+python3 -m unittest && python3 evals/run.py
+PYTHONPATH=src python3 -m fleet_audit check . --offline --head
+```
+
+Done means all three exit 0, and the last one shows 0 missing. The last one reads your local HEAD, so it does not
+test uncommitted changes. CI also runs all three.
+
 ## What not to do
 
 - Do not put a real patterns file in any repository, and never paste a scrub's matched text anywhere.
@@ -75,13 +92,21 @@ does exactly that. Tools:
 - Do not push a rewritten history, force-push, or change a repository's visibility on your own; those wait for the
   owner's explicit yes.
 - Do not count "unknown" as a pass.
-- Do not add a model call or a key. fleet-audit is deterministic.
+- Do not add a model call, a model ID or a key. fleet-audit is deterministic.
+- Do not add a dependency to `src/`: standard library only. `e2b` is optional and used only by `sandbox/`.
+- Do not let a file reach 400 lines. The one known exception is `.claude/hooks/protect-secrets.cjs`; do not split it.
+- Do not write a planted test string whole. Assemble it at run time, as `evals/repos.py` does.
 
-## Verify a change
+## Where the harness is
 
-```bash
-python3 -m unittest && python3 evals/run.py
-```
+- `.claude/settings.json` turns on three Claude Code hooks: the pre-push scrub (`hooks/prepush_scrub_hook.py`) and two
+  guards in `.claude/hooks/`. `block-dangerous-commands.cjs` refuses commands such as a force push or
+  `git reset --hard`; `protect-secrets.cjs` refuses to open or change `.env` files, keys and credentials. The guards
+  need Node: without it they stop nothing. They catch common forms only: `--force`, `-f`, `--force-with-lease`
+  and `+<branch>` are refused, but `git -c <key=value> push --force` gets through. It is still a force push, so it
+  waits for the owner's yes.
+- After you change a guard, run `node --test .claude/hooks/check-guards.mjs`.
+- The sub-agents are in `.claude/agents/`, and the skills are in `skills/`.
 
 Memory: `memory/MEMORY.md` (start here) and `memory/LEARNINGS.md` (rules from past mistakes); search them with
 `python3 scripts/memory_search.py "<query>"`.

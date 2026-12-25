@@ -8,7 +8,7 @@ Run it from GitHub with no clone: `uvx --from git+https://github.com/naman10pari
 
 ## Start here
 
-- [AGENTS.md](AGENTS.md): what fleet-audit does, every command and MCP tool, the skills, the files you give it and what not to do.
+- [AGENTS.md](AGENTS.md): what fleet-audit does, every command and MCP tool, the skills, the files you give it, what not to do and where the harness is.
 - [CLAUDE.md](CLAUDE.md): Claude Code notes (the pre-push scrub hook, the development MCP config); it imports AGENTS.md.
 - [README.md](README.md): what it is, the quick start and how to install it in any coding agent.
 
@@ -23,8 +23,8 @@ Run it from GitHub with no clone: `uvx --from git+https://github.com/naman10pari
 
 - [src/fleet_audit/cli.py](src/fleet_audit/cli.py): the entry point. Commands:
   - `fleet-audit check [path] [--facts FILE] [--kind KIND] [--patterns FILE] [--head] [--offline] [--json]`: the checks for one repository.
-  - `fleet-audit scan [path ...] [--owner OWNER] [--clones DIR] [--out FILE]`: measure clones, or an owner's repositories.
-  - `fleet-audit report path ... [--facts-dir DIR] [--out FILE]`: one Markdown page over many repositories.
+  - `fleet-audit scan [path ...] [--owner OWNER] [--clones DIR] [--out FILE] [--head] [--offline]`: measure clones, or an owner's repositories.
+  - `fleet-audit report path ... [--facts-dir DIR] [--kind KIND] [--out FILE] [--head] [--offline]`: one Markdown page over many repositories.
   - `fleet-audit scrub path ... --patterns FILE [--head] [--tree] [--no-leaks] [--out FILE]`: before going public.
   - `fleet-audit kit [path] --facts FILE --owner OWNER --author NAME [--dry-run]`: write what is missing.
   - `fleet-audit history source ... --patterns FILE [--facts-dir DIR] [--out DIR]`: rewrite a scratch mirror; push nothing.
@@ -74,7 +74,7 @@ Run it from GitHub with no clone: `uvx --from git+https://github.com/naman10pari
 - [evals/repos.py](evals/repos.py): the fixture repositories (bare, complete, leaky), built fresh each run.
 - [evals/loop.py](evals/loop.py): the nightly loop: evals, a self-audit and a self-scrub, then proposals; it never commits.
 - [dsip.json](dsip.json): the self-improvement contract.
-- [.github/workflows/ci.yml](.github/workflows/ci.yml): tests, evals and the self-audit on every push and pull request.
+- [.github/workflows/ci.yml](.github/workflows/ci.yml): tests, evals and the self-audit on every push to main and every pull request.
 - [.github/workflows/loop.yml](.github/workflows/loop.yml): the scheduled loop; it opens or updates one issue when it has a proposal.
 
 ## Install surfaces
