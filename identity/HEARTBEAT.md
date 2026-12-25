@@ -5,8 +5,8 @@ runs `evals/loop.py`) does the checks; it proposes, and a person decides.
 
 | Check | Frequency | On an anomaly |
 | --- | --- | --- |
-| Unit tests and evals: golden tasks on fixture repositories, the MCP round trip | Every push and pull request (`ci.yml`) and nightly (`loop.yml`) | CI goes red and blocks the merge; the loop opens or updates the proposals issue. |
-| Self-audit: this repository passes its own checks | Every push (`ci.yml`) and nightly | A proposal names the missing check and its fix. |
+| Unit tests and evals: golden tasks on fixture repositories, the MCP round trip | Every push to main and pull request (`ci.yml`); the evals also run nightly (`loop.yml`) | CI goes red and blocks the merge; the loop opens or updates the proposals issue. |
+| Self-audit: this repository passes its own checks | Every push to main and pull request (`ci.yml`), and nightly | A proposal names the missing check and its fix. |
 | Self-scrub: this tree matches no example pattern | Nightly | A proposal names the pattern number and the file. |
 | The run log | Every command | `fleet-audit runs` lists each run with its outcome and duration. |
 

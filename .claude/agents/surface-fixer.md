@@ -15,7 +15,8 @@ repository, and you prove each one closed.
 3. Write by hand what the kit cannot: AGENTS.md (what it does, its tools, what not to do), llms.txt (every link must
    resolve), three skills written for this repository's own job, two sub-agents with distinct scopes, a real hook
    whose script you run once.
-4. Run the repository's tests and evals, commit by explicit path, and check again.
+4. Run the repository's tests and evals, commit by explicit path, then run
+   `fleet-audit check <path> --facts <facts.json> --head`. Without `--head` it can read the remote, not your commit.
 
 ## Rules
 

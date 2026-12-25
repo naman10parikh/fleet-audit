@@ -17,6 +17,9 @@ of a private one, or when a leak is suspected.
    on a known hit before you trust a zero.
 2. **Scrub:** `fleet-audit scrub <path> --patterns <file>` checks the tree, the history, the commit messages and,
    with gitleaks installed, secrets. Before a push, `--head --tree` checks the committed tree in seconds.
+   Do not trust CLEAN alone. `secrets not installed` or `secrets skipped` on the line means nobody looked for
+   secrets. `--tree` never looks for secrets, and its line does not say so. With `--tree`, a pattern git cannot run,
+   such as one with an unclosed bracket, counts as 0 hits.
 3. **Triage by pattern number.** A tree hit: remove it in a new commit. A secret: rotate it at the provider first,
    then remove it. A test fixture shaped like a secret: assemble it at run time, or allowlist it in `.gitleaks.toml`
    by path or regex.
