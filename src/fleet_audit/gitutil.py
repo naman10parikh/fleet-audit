@@ -3,15 +3,34 @@
 from __future__ import annotations
 
 import json
+import locale
+import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
 
 
+def utf8_env() -> dict[str, str] | None:
+    """None when the locale reads UTF-8, else the environment with one that does: under LC_ALL=C (cron, a container)
+    git takes an accented letter for loose bytes, and a pattern does not find it in the other case."""
+    kept = locale.setlocale(locale.LC_CTYPE)
+    try:
+        for name in ("", "C.UTF-8", "en_US.UTF-8"):
+            try:
+                locale.setlocale(locale.LC_CTYPE, name)
+            except locale.Error:
+                continue
+            if "UTF" in getattr(locale, "nl_langinfo", lambda _: "UTF")(getattr(locale, "CODESET", 0)).upper():
+                return {**os.environ, "LC_ALL": name} if name else None
+        return None
+    finally:
+        locale.setlocale(locale.LC_CTYPE, kept)
+
+
 def run(cmd: list[str], cwd: str | Path | None = None, errors: str = "replace") -> subprocess.CompletedProcess:
     # git prints file contents and old commit messages as they are, and not all of them are UTF-8
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors=errors)
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors=errors, env=utf8_env())
 
 
 def out(cmd: list[str], cwd: str | Path | None = None) -> str:

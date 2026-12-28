@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A Claude Code PreToolUse hook: before a `git push`, scrub the repository's tree with your patterns file, and
-block the push when a pattern matches.
+block the push when a pattern matches. It reads HEAD and every branch or tag that the push names.
 
 The patterns file is $FLEET_AUDIT_PATTERNS, else .fleet-audit/scrub-patterns.txt inside the repository (keep that
 folder out of git). With no patterns file, the push goes ahead. A match exits 2 with the pattern numbers and the
@@ -28,21 +28,55 @@ except ImportError:  # running from a clone or the plugin folder: use the source
     from fleet_audit.scrub import scrub
 
 ARG = r"""(?:"[^"]*"|'[^']*'|[^\s;&|()"'])+"""
-PUSH = re.compile(rf"""(?:^|[;&|(\s/])git((?:\s+-[Cc]\s+{ARG}|\s+-[\w-]+(?:={ARG})?)*)\s+push\b""")
-CD = re.compile(r"""(?:^|[;&|(\s])cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)\s*(?=&&|\|\||;|\n)""")
+GIT_DIR = rf"(?:--git-dir[=\s]\s*|GIT_DIR=)({ARG})"
+# a quote can stand before git, as in sh -c 'git push'; the words after push are read up to the end of the command
+PUSH = re.compile(rf"""(?:^|[;&|(\s/"'])((?:GIT_DIR={ARG}\s+(?:\w+={ARG}\s+)*)?)git"""
+                  rf"""((?:\s+-[Cc]\s+{ARG}|\s+--(?:git-dir|work-tree|namespace)\s+{ARG}|\s+-[\w-]+(?:={ARG})?)*)"""
+                  rf"""\s+push\b((?:[^\S\n]+{ARG}|\\\n)*)""")
+WITH_VALUE = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
+CD = re.compile(r"""(?:^|[;&|(\s"'])cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)\s*(?=&&|\|\||;|\n)""")
 
 
-def folders(command: str, cwd: Path) -> list[Path]:
-    """The session's folder, then the folder of each push: after every `cd` before it, and with each -C of its own."""
-    found = [cwd]
+def named(words: str) -> list[str]:
+    """What the words after `push` send beside HEAD: branch and tag names, or a whole folder of refs."""
+    found, plain, skip = [], [], False
+    for word in (w.strip("\"'") for w in re.findall(ARG, words)):
+        if skip or word in WITH_VALUE:
+            skip = not skip
+        elif word in ("--all", "--branches", "--mirror", "--tags", "--follow-tags"):
+            found += ["refs/tags/*"] if "tags" in word else ["refs/heads/*"] + ["refs/tags/*"] * (word == "--mirror")
+        elif word != "\\" and not re.match(r"-|\d*[<>]", word):  # 2>&1 is no branch
+            plain.append(word)
+    refs = [w for w in plain[1:] if w != "tag"]  # the first one is the remote
+    return found + [src for src in (r.lstrip("+").split(":")[0] for r in refs) if src]  # :name deletes, and sends nothing
+
+
+def pushes(command: str, cwd: Path) -> list[tuple[Path, list[str]]]:
+    """The session's folder, then the folder of each push (after every `cd` before it, with each -C or --git-dir of its
+    own) and what the push names."""
+    found: list[tuple[Path, list[str]]] = [(cwd, [])]
     for push in PUSH.finditer(command):
         where = cwd
-        steps = [cd[1] for cd in CD.finditer(command, 0, push.end())] + re.findall(rf"\s-C\s+({ARG})", push[1])
-        for step in steps:
+        steps = [cd[1] for cd in CD.finditer(command, 0, push.start(2))] + re.findall(rf"\s-C\s+({ARG})", push[2])
+        for step in steps + re.findall(GIT_DIR, push[1] + push[2])[-1:]:
             where = where / os.path.expanduser(step.strip("\"'"))
         if where.is_dir():
-            found.append(where)
+            found.append((where, named(push[3])))
     return found
+
+
+def git(folder: str | Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True).stdout.strip()
+
+
+def commits(top: str, names: list[str]) -> list[str]:
+    """HEAD, then each named ref that holds another commit."""
+    refs = [r for n in names for r in (git(top, "for-each-ref", "--format=%(refname)", n).split() if "*" in n else [n])]
+    seen = {git(top, "rev-parse", "-q", "--verify", "HEAD^{commit}"): "HEAD"}
+    for ref in refs:
+        if commit := git(top, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}"):
+            seen.setdefault(commit, ref)
+    return [ref for commit, ref in seen.items() if commit or len(seen) == 1]
 
 
 def main() -> int:
@@ -54,21 +88,27 @@ def main() -> int:
     if payload.get("tool_name", "Bash") != "Bash" or not PUSH.search(command):
         return 0
     cwd = Path(payload.get("cwd") or os.getcwd())
-    tops = [subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=folder, capture_output=True, text=True).stdout.strip()
-            for folder in folders(command, cwd)]
-    for top in dict.fromkeys(t for t in tops if t):
+    todo: dict[str, list[str]] = {}
+    for folder, names in pushes(command, cwd):
+        # inside a .git folder and in a bare repository there is no top level: use the git folder itself
+        if top := git(folder, "rev-parse", "--show-toplevel") or git(folder, "rev-parse", "--absolute-git-dir"):
+            todo.setdefault(top, []).extend(names)
+    for top, ref in [(top, ref) for top, names in todo.items() for ref in commits(top, names)]:
         patterns = Path(os.environ.get("FLEET_AUDIT_PATTERNS") or Path(top) / ".fleet-audit" / "scrub-patterns.txt")
         if not patterns.expanduser().is_file():
             continue
         try:
-            result = scrub(top, patterns, head=True, tree_only=True)
+            result = scrub(top, patterns, tree_only=True, ref=ref)
         except (OSError, ValueError) as exc:
             print(f"fleet-audit blocked this push, because it cannot use the patterns file: {exc}", file=sys.stderr)
             return 2
-        if result.get("clean", True):
+        if "error" in result:  # nobody looked
+            print(f"fleet-audit blocked this push, because it cannot read it: {result['error']}", file=sys.stderr)
+            return 2
+        if result["clean"]:
             continue
         hits = "; ".join(f"{k} in {', '.join(sorted(v))}" for k, v in result["tree"].items())
-        print(f"fleet-audit blocked this push: the committed tree of {Path(top).name} matches scrub patterns ({hits}). "
+        print(f"fleet-audit blocked this push: the committed tree of {Path(top).name} ({ref}) matches scrub patterns ({hits}). "
               "Remove those lines, commit, and push again. The matched text is not shown.", file=sys.stderr)
         return 2
     return 0

@@ -120,7 +120,7 @@ def call(name: str, a: dict) -> tuple[str, bool]:
     return f"unknown tool {name!r}", True
 
 
-def send(msg: dict) -> None:
+def send(msg: dict | list) -> None:
     sys.stdout.write(json.dumps(msg) + "\n")
     sys.stdout.flush()
 
@@ -169,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
     if "--version" in argv:
         print(f"fleet-audit-mcp {__version__}")
         return 0
+    batches = False  # only the protocol of 2025-03-26 lets a client send several requests in one array
     for raw in sys.stdin.buffer:  # bytes, so that a line that is not UTF-8 is a parse error and not the end
         if not raw.strip():
             continue
@@ -177,9 +178,14 @@ def main(argv: list[str] | None = None) -> int:
         except (ValueError, RecursionError):
             send(refuse(None, -32700, "parse error"))
             continue
-        reply = handle(req)
+        if batches and isinstance(req, list) and req:
+            reply = [r for r in map(handle, req) if r is not None] or None
+        else:
+            reply = handle(req)
         if reply is not None:
             send(reply)
+        if isinstance(reply, dict) and "protocolVersion" in reply.get("result", {}):
+            batches = reply["result"]["protocolVersion"] == "2025-03-26"
     return 0
 
 
