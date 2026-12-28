@@ -1,5 +1,7 @@
-"""The scrub gate a repository passes before it is made public: patterns over the tree, the history and the commit
-messages, and secrets by gitleaks, because going public publishes every commit.
+"""The scrub gate a repository passes before it is made public: patterns over the tree, the history, the messages of
+commits and tags, and the names of files, branches and tags, and secrets by gitleaks, because going public publishes
+every commit. Two things it names but does not judge: binary files, which it cannot read ("unread"), and the commits
+whose author or committer matches ("people"), because every commit has an address and a rewrite here does not change it.
 
 The patterns come from a file you name and keep out of every repository (scrub-patterns.example.txt shows the
 format). Results name a pattern by its number (p1, p2, ...) and never print the matched text, so a report can be
@@ -24,6 +26,7 @@ from itertools import product
 from pathlib import Path
 
 from .gitutil import default_ref, is_repo, run
+from .gitutil import tree as tree_names
 
 LOCKFILES = [":!*.lock", ":!pnpm-lock.yaml", ":!package-lock.json"]
 POSIX = {"[:space:]": r"\s", "[:digit:]": "0-9", "[:alpha:]": "A-Za-z", "[:alnum:]": "A-Za-z0-9", "[:upper:]": "A-Z",
@@ -119,9 +122,42 @@ codecs.register_error("as-latin-1", lambda e: (e.object[e.start:e.end].decode("l
 
 
 def messages(path: Path) -> list[str]:
-    """Every commit message on every ref: going public publishes them too."""
+    """The message of every commit on every ref, and of every tag that has its own: going public publishes them too."""
     text = run(["git", "log", "--all", "--format=%B%x1e"], path, errors="as-latin-1").stdout
+    text += run(["git", "for-each-ref", "--format=%(if:equals=tag)%(objecttype)%(then)%(contents)%(end)%1e"], path,
+                errors="as-latin-1").stdout
     return [m for m in text.split("\x1e") if m.strip()]
+
+
+def past_names(path: Path) -> list[str]:
+    """Every branch, tag and file name that any ref publishes."""
+    refs = run(["git", "for-each-ref", "--format=%(refname:short)"], path).stdout.split("\n")
+    files = run(["git", "log", "--all", "-m", "--format=", "--name-only", "-z"], path).stdout.replace("\n", "\0")
+    return sorted({*refs, *files.split("\0")} - {""})
+
+
+def link_targets(path: Path, ref: str) -> dict[str, str]:
+    """What each symbolic link in the tree points to. git grep reads files only."""
+    rows = re.findall(r"120000 blob (\w+)\t([^\0]+)\0", run(["git", "ls-tree", "-r", "-z", ref], path).stdout)
+    return {name: run(["git", "cat-file", "blob", blob], path).stdout for blob, name in rows}
+
+
+def perl(p: Pattern) -> list[str]:
+    """The options that make git grep read a pattern: Perl's rules, where \\b and \\d work everywhere. Without -e a
+    pattern such as -----BEGIN is read as an option, and git fails."""
+    return ["-P"] + ([] if p.case_sensitive else ["-i"]) + ["-e", p.regex]
+
+
+def matching(texts: list[str], p: Pattern) -> dict[int, str]:
+    """The texts that a pattern is in, by their place in the list, each with the match cut out."""
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "texts").write_text("".join(re.sub(r"[\r\n]", " ", t) + "\n" for t in texts), "utf-8", "replace")
+        r = run(["git", "grep", "--no-index", "-a", "-h", "-n", "-o", *perl(p), "--", "texts"], tmp)
+    found: dict[int, str] = {}
+    for number, match in re.findall(r"^(\d+):(.+)$", r.stdout, re.M):
+        i = int(number) - 1
+        found[i] = found.get(i, texts[i]).replace(match, "[removed]")
+    return found
 
 
 def gitleaks(path: Path, ref: str) -> dict:
@@ -151,13 +187,13 @@ def gitleaks(path: Path, ref: str) -> dict:
 
 
 def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_only: bool = False,
-          skip_leaks: bool = False) -> dict:
-    """Scrub a clone or a bare mirror. `head` checks the local HEAD (before a push); `tree_only` checks only the
-    files (seconds); `skip_leaks` skips gitleaks."""
+          skip_leaks: bool = False, ref: str | None = None) -> dict:
+    """Scrub a clone or a bare mirror. `head` checks the local HEAD (before a push), `ref` a branch or tag you name;
+    `tree_only` checks only the files (seconds); `skip_leaks` skips gitleaks."""
     path = Path(path).expanduser().resolve()
     if not is_repo(path):
         return {"name": path.name, "error": "not a git repository"}
-    ref = default_ref(path, head)
+    ref = ref or default_ref(path, head)
     readable = run(["git", "rev-list", "-n1", ref], path).returncode == 0
     if tree_only and not readable:  # with no commit at all there is nothing to search; otherwise nobody could look
         rest = run(["git", "rev-list", "-n1", "--all"], path)
@@ -166,20 +202,34 @@ def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_
     tree, history, subjects = {}, {}, {}
     unchecked: list[str] = []
     msgs = [] if tree_only else messages(path)
+    names, people = {}, {}
+    past = [] if tree_only else past_names(path)
+    who = [] if tree_only else [x for x in run(["git", "log", "--all", "--format=%an <%ae> %cn <%ce>"], path,
+                                               errors="as-latin-1").stdout.split("\n") if x]
+    files_now, links = tree_names(path, ref), link_targets(path, ref)
+    # a .gitattributes can call a text file binary (people.csv -diff), and git would skip it: read it without them
+    empty = run(["git", "hash-object", "-t", "tree", "/dev/null"], path).stdout.strip()
+    git = ["git", f"--attr-source={empty}"]
+    if run([*git, "rev-parse"], path).returncode:  # git before 2.41
+        git = ["git"]
+    numbers = run([*git, "diff", "--numstat", "-z", "--no-renames", empty, ref], path).stdout
+    unread = sorted(x[4:] for x in numbers.split("\0") if x.startswith("-\t-\t"))
     for i, p in enumerate(patterns(patterns_file), 1):
-        flags = ["-I", "-c", "-z", "-P"] + ([] if p.case_sensitive else ["-i"])  # Perl: \b and \d work everywhere
-        # -e: without it a pattern such as -----BEGIN is read as an option, and git fails
-        r = run(["git", "grep", *flags, "-e", p.regex, ref, "--", ".", *LOCKFILES], path)
+        r = run([*git, "grep", "-I", "-c", "-z", *perl(p), ref, "--", ".", *LOCKFILES], path)
         if r.returncode > 1 and readable:
             raise ValueError(f"git cannot run scrub pattern p{i}, so nobody looked for it: correct the patterns file")
         files = {name[len(ref) + 1:]: int(n) for name, n in re.findall(r"(.+?)\0(\d+)\n", r.stdout, re.S)}
+        for i_link in matching(list(links.values()), p):
+            files[list(links)[i_link]] = 1
+        for i_name, shown in matching(files_now, p).items():  # the name itself is a match, so it is not shown whole
+            files[shown] = files.get(shown, 0) + files.pop(files_now[i_name], 0) + 1
         if files:
             tree[f"p{i}"] = files
         if tree_only:
             continue
         # -m: without it git log makes no diff for a merge commit, so text added in one is never seen
         posix = ere(p.regex)
-        log = ["git", "log", "--all", "-m", "--format=%h", "-E", f"-G{posix}"]
+        log = [*git, "log", "--all", "-m", "--format=%h", "-E", f"-G{posix}"]
         r = run(log + ([] if p.case_sensitive else ["--regexp-ignore-case"]), path) if posix is not None else None
         if r is None or r.returncode:  # nobody looked
             unchecked.append(f"p{i}")
@@ -192,13 +242,18 @@ def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_
         m = sum(1 for msg in msgs if rx.search(msg))
         if m:
             subjects[f"p{i}"] = m
-    result = {"name": path.name, "ref": ref, "tree": tree}
+        if n := len(matching(past, p)):
+            names[f"p{i}"] = n
+        if n := len(matching(who, p)):
+            people[f"p{i}"] = n
+    result = {"name": path.name, "ref": ref, "tree": tree, "unread": unread}
     if tree_only:
         return result | {"tree_only": True, "clean": not tree}
-    result |= {"history_commits": history, "history_unchecked": unchecked, "message_commits": subjects}
+    result |= {"history_commits": history, "history_unchecked": unchecked, "message_commits": subjects,
+               "names": names, "people_commits": people}
     leaks = {"secrets": None, "secret_rules": [], "gitleaks": "skipped"} if skip_leaks else gitleaks(path, ref)
     result |= leaks
-    result["clean"] = (not tree and not history and not unchecked and not subjects and not leaks["secrets"]
+    result["clean"] = (not tree and not history and not unchecked and not subjects and not names and not leaks["secrets"]
                        and leaks.get("gitleaks") != "failed")
     return result
 
@@ -208,13 +263,17 @@ def line(r: dict) -> str:
     if "error" in r:
         return f'{r["name"]:<22} {r["error"]}'
     tree = " ".join(f"{k}:{sum(v.values())}" for k, v in r["tree"].items()) or "0"
+    unread = f' (not read: {len(r["unread"])} binary)' if r.get("unread") else ""
     if r.get("tree_only"):
-        return f'{r["name"]:<22} {"CLEAN" if r["clean"] else "DIRTY"} tree {tree}'
+        return f'{r["name"]:<22} {"CLEAN" if r["clean"] else "DIRTY"} tree {tree}{unread}'
     hist = " ".join(f"{k}:{v}" for k, v in r["history_commits"].items()) or "0"
     if r["message_commits"]:
         hist += " msg " + " ".join(f"{k}:{v}" for k, v in r["message_commits"].items())
+    for key, label in ("names", "names"), ("people_commits", "people"):
+        if r.get(key):
+            hist += f" {label} " + " ".join(f"{k}:{v}" for k, v in r[key].items())
     if r.get("history_unchecked"):
         hist += " unchecked " + " ".join(r["history_unchecked"])
     secrets = r.get("gitleaks") or r["secrets"]
     return (f'{r["name"]:<22} {"CLEAN" if r["clean"] else "DIRTY":<6} tree {tree:<20} history {hist:<20} '
-            f"secrets {secrets}")
+            f"secrets {secrets}{unread}")

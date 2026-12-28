@@ -61,5 +61,5 @@ def plan(source: str, patterns_file: str | Path, out_dir: str | Path, facts: dic
     after = scrub(mirror, patterns_file)
     return {"source": source, "mirror": str(mirror), "commits_before": before, "commits_after": count(),
             "internal_dropped": dropped, "internal_not_in_history": sorted(set(internal) - set(dropped)),
-            "after": {k: after.get(k) for k in ("tree", "history_commits", "history_unchecked", "message_commits",
+            "after": {k: after.get(k) for k in ("tree", "history_commits", "history_unchecked", "message_commits", "names",
                                                 "secrets", "clean")}}

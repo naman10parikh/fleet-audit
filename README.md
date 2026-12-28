@@ -142,8 +142,9 @@ the README, the hygiene files, the description and the scrub).
 says unknown. It is never quietly counted as a pass, and never as a failure.
 
 **A scrub that keeps its findings to itself.** Your patterns run over the tree with `git grep -P`, over the whole
-history with `git log -G` (translated for the BSD regex library on macOS) and over every commit message; gitleaks
-covers secrets. Every result names a pattern by its number and never repeats the matched text.
+history with `git log -G` (translated for the BSD regex library on macOS) and over every commit message,
+tag message, branch name, tag name and file name; gitleaks covers secrets. Binary files, which it cannot read, and
+commits whose author matches are counted beside the verdict. Every result names a pattern by its number and never repeats the matched text.
 
 **Additive fixes.** The kit creates only missing files and replaces only its own marked README blocks. It never
 deletes a file and never commits. In the MCP server, the kit is a dry run until it is called with `write: true`.
@@ -151,8 +152,8 @@ deletes a file and never commits. In the MCP server, the kit is a dry run until 
 **History in a scratch mirror.** `fleet-audit history` clones a bare mirror, drops the internal notes your facts
 file names, replaces every pattern, and scrubs the result. Pushing that history is left to a person.
 
-**The hook.** In Claude Code, a pre-push hook scrubs the committed tree with your patterns and blocks the push on
-a match.
+**The hook.** In Claude Code, a pre-push hook scrubs the committed tree of HEAD and of every branch or tag that the
+push names, and blocks the push on a match.
 
 **The loop.** Every night a scheduled job runs the evals, audits and scrubs this repository, and writes proposals
 to one issue. It never commits; a person makes every change.
