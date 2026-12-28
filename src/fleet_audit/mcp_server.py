@@ -70,7 +70,26 @@ TOOLS = [
 ]
 
 
+TYPES = {"string": str, "boolean": bool, "array": list}
+
+
+def misuse(name: str, a: object) -> str:
+    """What is wrong with the arguments by the tool's own schema, or "". A type is never guessed: the text "false"
+    counts as true in Python, and would make the kit write."""
+    if not isinstance(a, dict):
+        return "arguments must be an object"
+    schema = next((t["inputSchema"] for t in TOOLS if t["name"] == name), {"properties": {}, "required": []})
+    for key, spec in schema["properties"].items():
+        if a.get(key) is None and key in schema["required"]:
+            return f"{key} is required"
+        if a.get(key) is not None and not isinstance(a[key], TYPES[spec["type"]]):
+            return f"{key} must be of type {spec['type']}"
+    return ""
+
+
 def call(name: str, a: dict) -> tuple[str, bool]:
+    if wrong := misuse(name, a):
+        return wrong, True
     if name == "fleet_scan":
         row = scan_clone(a["path"], bool(a.get("head")), bool(a.get("offline")))
         return json.dumps(row, indent=1, ensure_ascii=False), "error" in row
@@ -106,12 +125,21 @@ def send(msg: dict) -> None:
     sys.stdout.flush()
 
 
-def handle(req: dict) -> dict | None:
-    method, rid = req.get("method"), req.get("id")
-    if rid is None:  # a notification: no reply
+def refuse(rid: str | int | None, code: int, message: str) -> dict:
+    return {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}}
+
+
+def handle(req: object) -> dict | None:
+    if (not isinstance(req, dict) or not isinstance(req.get("method"), str)
+            or "id" in req and type(req["id"]) not in (str, int)):  # MCP: an id is text or a whole number, never null
+        return refuse(None, -32600, "invalid request")
+    if "id" not in req:  # a notification: no reply
         return None
+    method, rid, params = req["method"], req["id"], req.get("params") or {}
+    if not isinstance(params, dict):
+        return refuse(rid, -32602, "params must be an object")
     if method == "initialize":
-        asked = (req.get("params") or {}).get("protocolVersion")
+        asked = params.get("protocolVersion")
         return {"jsonrpc": "2.0", "id": rid, "result": {
             "protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[1], "capabilities": {"tools": {}},
             "serverInfo": {"name": "fleet-audit", "version": __version__}}}
@@ -120,8 +148,9 @@ def handle(req: dict) -> dict | None:
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": rid, "result": {"tools": TOOLS}}
     if method == "tools/call":
-        params = req.get("params") or {}
-        name, started = params.get("name", ""), time.monotonic()
+        name, started = params.get("name"), time.monotonic()
+        if not isinstance(name, str):
+            return refuse(rid, -32602, "a tool call needs the tool's name")
         try:
             text, is_error = call(name, params.get("arguments") or {})
         except Exception as exc:  # report to the client; never kill the server
@@ -129,7 +158,7 @@ def handle(req: dict) -> dict | None:
         runlog.append(f"mcp:{name}", started, "fail" if is_error else "ok")
         return {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": text}],
                                                          "isError": is_error}}
-    return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"method not found: {method}"}}
+    return refuse(rid, -32601, f"method not found: {method}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -140,14 +169,13 @@ def main(argv: list[str] | None = None) -> int:
     if "--version" in argv:
         print(f"fleet-audit-mcp {__version__}")
         return 0
-    for raw in sys.stdin:
-        raw = raw.strip()
-        if not raw:
+    for raw in sys.stdin.buffer:  # bytes, so that a line that is not UTF-8 is a parse error and not the end
+        if not raw.strip():
             continue
         try:
             req = json.loads(raw)
-        except json.JSONDecodeError:
-            send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+        except (ValueError, RecursionError):
+            send(refuse(None, -32700, "parse error"))
             continue
         reply = handle(req)
         if reply is not None:

@@ -173,10 +173,13 @@ def footer_block(owner: str, name: str, facts: dict, path: Path, author: str, ha
 
 def prose_lines(lines: list[str]) -> list[int]:
     """Indexes of lines outside code fences and outside the kit's own blocks: only these can be headings."""
-    out, fence, block = [], False, False
+    out, fence, block = [], "", False
     for n, line in enumerate(lines):
-        if line.lstrip().startswith(("```", "~~~")):
-            fence = not fence
+        mark = re.match(r"\s*(`{3,}(?!.*`)|~{3,})(.*)", line)
+        if mark and not fence:
+            fence = mark[1]
+        elif mark and mark[1].startswith(fence) and not mark[2].strip():  # closed by its own mark, no shorter
+            fence = ""
         elif re.match(r"<!-- fleet:\w+:start -->", line):
             block = True
         elif re.match(r"<!-- fleet:\w+:end -->", line):
@@ -188,21 +191,22 @@ def prose_lines(lines: list[str]) -> list[int]:
 
 def place(readme: str, key: str, block: str, where: str) -> str:
     start, end = f"<!-- fleet:{key}:start -->", f"<!-- fleet:{key}:end -->"
-    chunk = f"{start}\n{block}\n{end}"
+    cr = "\r" if "\r\n" in readme else ""  # a README with Windows line ends keeps them
+    chunk = f"{start}\n{block}\n{end}".replace("\n", f"{cr}\n")
     if start in readme:
         return re.sub(re.escape(start) + r".*?" + re.escape(end), lambda _: chunk, readme, flags=re.S)
-    lines = readme.rstrip("\n").splitlines()
-    prose = prose_lines(lines)
+    lines = (readme.rstrip("\r\n") + cr).split("\n")  # splitlines() would also cut at a form feed or U+2028
+    prose, new = prose_lines(lines), [cr, chunk + cr, cr]
     if where == "after-title":
-        i = next((n for n in prose if lines[n].startswith("# ")), -1)
-        return "\n".join(lines[:i + 1] + ["", chunk, ""] + lines[i + 1:]) + "\n"
+        i = next((n for n in prose if lines[n].lstrip("\ufeff").startswith("# ")), -1)
+        return "\n".join(lines[:i + 1] + new + lines[i + 1:]) + "\n"
     if where == "before-first-section":
         i = next((n for n in prose if lines[n].startswith("## ")), len(lines))
-        return "\n".join(lines[:i] + [chunk, ""] + lines[i:]) + "\n"
-    footer = next((n for n, line in enumerate(lines) if line == "<!-- fleet:footer:start -->"), None)
+        return "\n".join(lines[:i] + new[1:] + lines[i:]) + "\n"
+    footer = next((n for n, line in enumerate(lines) if line.rstrip() == "<!-- fleet:footer:start -->"), None)
     lic = next((n for n in prose if re.match(r"^#{1,3} .*licen[cs]e", lines[n], re.I)), len(lines))
     i = footer if footer is not None and key != "footer" else lic
-    return "\n".join(lines[:i] + ["", chunk, ""] + lines[i:]).rstrip() + "\n"
+    return "\n".join(lines[:i] + new + lines[i:]).rstrip("\r\n") + f"{cr}\n"
 
 
 def outside_blocks(readme: str) -> str:

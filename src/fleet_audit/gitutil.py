@@ -33,7 +33,8 @@ def default_ref(path: Path, head: bool = False) -> str:
 
 
 def tree(path: Path, ref: str) -> list[str]:
-    return [line for line in out(["git", "ls-tree", "-r", "--name-only", ref], path).splitlines() if line]
+    # -z: names as they are; without it git writes one that is not ASCII in quotes and octal
+    return [name for name in out(["git", "ls-tree", "-r", "-z", "--name-only", ref], path).split("\0") if name]
 
 
 def show(path: Path, ref: str, file: str) -> str:
