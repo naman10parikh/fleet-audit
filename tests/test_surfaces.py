@@ -7,9 +7,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import repos
-from fleet_audit import __version__
+from fleet_audit import __version__, runlog
+from fleet_audit.mcp_server import call
 from fleet_audit.route import route
 
 from . import ROOT
@@ -40,6 +42,16 @@ class CliTest(unittest.TestCase):
             self.assertEqual(run(["-m", "fleet_audit", "check", str(repos.complete(Path(tmp))), "--offline"]).returncode, 0)
             row = json.loads(log.read_text().splitlines()[-1])
             self.assertEqual((row["cmd"], row["outcome"], row["fail"]), ("check", "fail", 22))
+            none = run(["-m", "fleet_audit", "runs", "--last", "0"], env_extra={"FLEET_AUDIT_RUNLOG": str(log)})
+            self.assertNotIn('"cmd"', none.stdout)
+
+    def test_the_run_log_reads_back_any_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"FLEET_AUDIT_RUNLOG": str(Path(tmp) / "runs.jsonl")}):
+                names = ["a\u2028b", "half an emoji: \ud83d"]
+                for name in names:
+                    runlog.append(name, 0.0, "ok")
+                self.assertEqual([r["cmd"] for r in runlog.tail()], names)
 
     def test_scrub_report_and_kit_commands(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -75,6 +87,27 @@ class McpTest(unittest.TestCase):
         self.assertEqual(r[2]["result"], {})
         self.assertEqual(r[3]["error"]["code"], -32601)
 
+    def test_a_line_that_is_no_request_does_not_end_the_server(self):
+        def ask(rid, method, **params):
+            return json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}, ensure_ascii=False)
+        lines = ["null", "12", "[]", '{"jsonrpc": "2.0", "id": 1, "method": "tools/call"}',
+                 ask(2, "tools/call", name="toString"), ask(3, "toString"),
+                 ask(4, "tools/call", name="fleet_scan", arguments={"path": "/no/such\u2028folder\u2029"}),
+                 '{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 4}}',
+                 ask(5, "tools/list")]
+        out = [json.loads(x) for x in run(["-m", "fleet_audit.mcp_server"], stdin="\n".join(lines)).stdout.splitlines()]
+        self.assertEqual([x["id"] for x in out], [None, None, None, 1, 2, 3, 4, 5])
+        self.assertEqual([x["error"]["code"] for x in out if "error" in x], [-32600, -32600, -32600, -32602, -32601])
+        self.assertEqual([x["result"].get("isError") for x in out if "result" in x], [True, True, None])
+
+    def test_a_wrong_type_is_an_error_and_never_a_yes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = repos.bare(Path(tmp))
+            asked = {"path": str(repo), "owner": "someone", "author": "Some One", "write": "false"}
+            self.assertEqual(call("fleet_kit", asked), ("write must be of type boolean", True))
+            self.assertFalse((repo / "LICENSE").exists())
+            self.assertEqual(call("fleet_report", {"paths": str(repo)}), ("paths must be of type array", True))
+
 
 class HookTest(unittest.TestCase):
     def fire(self, command, cwd, patterns=None):
@@ -89,6 +122,14 @@ class HookTest(unittest.TestCase):
             self.assertEqual(out.returncode, 2)
             self.assertIn("p1 in notes.txt", out.stderr)
             self.assertNotIn("jane", out.stderr)
+
+    def test_a_patterns_file_that_cannot_be_used_blocks_the_push(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, pats = repos.bare(Path(tmp)), Path(tmp) / "typo.txt"
+            pats.write_text("jane[\n")
+            out = self.fire("git push", repo, pats)
+            self.assertEqual(out.returncode, 2)
+            self.assertIn("pattern p1", out.stderr)
 
     def test_other_commands_clean_trees_and_no_patterns_pass(self):
         with tempfile.TemporaryDirectory() as tmp:

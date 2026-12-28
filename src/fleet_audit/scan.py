@@ -143,8 +143,9 @@ def scan_owner(owner: str, clones: str | Path | None = None, offline: bool = Fal
         if clone and is_repo(clone):
             rows.append(scan_clone(clone, offline=offline))
         else:
-            listing = out(["gh", "api", f"repos/{owner}/{r['name']}/contents", "--jq", ".[].name"]).split()
-            rows.append({"name": r["name"], "owner": owner, "path": "", "ref": "github-api", "root_files": listing,
+            listing = out(["gh", "api", f"repos/{owner}/{r['name']}/contents", "--jq", ".[].name"]).split("\n")
+            rows.append({"name": r["name"], "owner": owner, "path": "", "ref": "github-api",
+                         "root_files": [f for f in listing if f],
                          "github": {"visibility": r["visibility"].lower(), "archived": r["isArchived"]},
                          "fork": r["isFork"]})
     return rows

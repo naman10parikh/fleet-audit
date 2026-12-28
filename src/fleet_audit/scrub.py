@@ -20,6 +20,7 @@ import shutil
 import sys
 import tempfile
 from dataclasses import dataclass
+from itertools import product
 from pathlib import Path
 
 from .gitutil import default_ref, is_repo, run
@@ -40,45 +41,67 @@ def patterns(file: str | Path) -> list[Pattern]:
     path = Path(file).expanduser()
     if not path.is_file():
         raise FileNotFoundError(f"no patterns file at {path}")
-    out = []
-    for line in path.read_text(encoding="utf-8-sig").splitlines():  # some editors save a byte order mark first
+    found = []
+    for line in path.read_text(encoding="utf-8-sig").split("\n"):  # some editors save a byte order mark first
         if not line.strip() or line.startswith("#"):
             continue
         cs = line.startswith("CS ")
         body = line[3:] if cs else line
         regex, _, repl = body.rpartition("==>") if "==>" in body else (body, "", "")
-        out.append(Pattern(regex, cs, repl or "[removed]"))
-    return out
+        found.append(Pattern(regex, cs, repl or "[removed]"))
+    return found
 
 
-CLASSES = {r"\d": "0-9", r"\s": "[:space:]", r"\w": "[:alnum:]_"}
-ERE_TOKEN = re.compile(r"\\.|\(\?:|\[\^?\]?(?:\[:\w+:\]|\\.|[^\]\\])*\]")  # an escape, (?: or a whole [...]
+CLASSES = {r"\d": "0-9", r"\s": "[:space:]", r"\w": "[:alnum:]_", r"\t": "\t"}
+ERE_TOKEN = re.compile(r"\\.|\(\?:?|\[\^?\]?(?:\[:\w+:\]|\\.|[^\]\\])*\]")  # an escape, (?: or (?, or a whole [...]
+EDGE, NO = "\0", "\1"  # stand-ins inside a translation: a \b, and a part that POSIX cannot say
+ASCII = bytes(range(128)).decode()
+
+
+def _ere_set(tok: str) -> str:
+    """POSIX has no escapes inside [...]: a literal ] goes first and a literal hyphen last. A set that would not hold
+    the same characters after that, such as [\\s\\S] or [\\x41], cannot be said."""
+    head, marks = "[^" if tok.startswith("[^") else "[", re.findall(r"\\.", tok)
+    body = re.sub(r"\\(.)", lambda k: "" if k[1] in "]-" else CLASSES.get(k[0], k[0] if k[1] == "\\" else k[1]),
+                  tok[len(head):-1])
+    new = head + "]" * (r"\]" in marks) + body + "-" * (r"\-" in marks and not body.endswith("-")) + "]"
+    try:
+        before, after = (re.findall(python_regex(t, True).replace("[[", r"[\["), ASCII) for t in (tok, new))
+    except (re.error, ValueError):
+        return NO
+    return new if before == after and not re.search(r"\[[.=]", body) else NO  # [. and [= open something in POSIX
 
 
 def _ere_token(m: re.Match) -> str:
-    tok = m[0]
+    tok, mac = m[0], sys.platform == "darwin"
     if tok == "(?:":
         return "("
-    if tok.startswith("["):  # POSIX has no escapes inside [...]; a literal hyphen goes last
-        hyphen = "-" if r"\-" in tok else ""
-        tok = re.sub(r"\\.", lambda k: "" if k[0] == r"\-" else CLASSES.get(k[0], k[0]), tok)
-        return tok if tok.endswith("-]") else tok[:-1] + hyphen + "]"
+    if tok.startswith("["):
+        return _ere_set(tok) if "\\" in tok else tok
     low = tok.lower()  # \D, \S and \W are the same classes, negated
-    if low == r"\d" or (sys.platform == "darwin" and low in CLASSES):
+    if low in (r"\d", r"\t") or (mac and low in CLASSES):
         return f"[{'' if tok == low else '^'}{CLASSES[low]}]"
-    return tok
+    if tok == r"\b" and mac:
+        return EDGE
+    if tok[1] in "<>'`":  # plain characters in Perl, but \< \> \' and \` are anchors in GNU's library
+        return tok[1]
+    # what GNU's library adds; a (?: becomes a group there, which would move the numbers of the others
+    known = "" if mac else "wWsSbB" if "(?:" in m.string else "wWsSbB123456789"
+    return NO if tok == "(?" or re.match(r"\\[A-Za-z0-9]", tok) and tok[1] not in known else tok
 
 
-def ere(pat: str) -> str:
+def ere(pat: str) -> str | None:
     """`git log -G` reads POSIX extended regexes. macOS uses BSD regex, which has no \\b, \\d, \\s or \\w, so a
     pattern using them would never match there; translate them. Everywhere,
-    \\d, the classes inside [...] and (?:...) are Perl's alone, so they are always translated."""
+    \\d, the classes inside [...] and (?:...) are Perl's alone, so they are always translated.
+    None when POSIX cannot say the same: it reads \\x41 or \\1 as plain letters, and would miss hits in silence."""
     pat = ERE_TOKEN.sub(_ere_token, pat)
-    if sys.platform != "darwin":
-        return pat
-    pat = re.sub(r"\\b(?=[\w(\[])", "[[:<:]]", pat)
-    pat = re.sub(r"(?<=[\w)\]+*?}])\\b", "[[:>:]]", pat)
-    return pat
+    pat = re.sub(r"(?<=\w)\0", "[[:>:]]", re.sub(r"\0(?=\w(?![?*{]))", "[[:<:]]", pat))
+    parts = pat.split(EDGE)  # a \b beside anything but a letter can be the start or the end of a word: ask for both
+    if NO in pat or len(parts) > 6:
+        return None
+    return "|".join("".join(p + e for p, e in zip(parts, (*edges, "")))
+                    for edges in product(("[[:<:]]", "[[:>:]]"), repeat=len(parts) - 1))
 
 
 def python_regex(pat: str, cs: bool) -> str:
@@ -135,26 +158,37 @@ def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_
     if not is_repo(path):
         return {"name": path.name, "error": "not a git repository"}
     ref = default_ref(path, head)
+    readable = run(["git", "rev-list", "-n1", ref], path).returncode == 0
+    if tree_only and not readable:  # with no commit at all there is nothing to search; otherwise nobody could look
+        rest = run(["git", "rev-list", "-n1", "--all"], path)
+        if rest.returncode or rest.stdout:
+            return {"name": path.name, "error": f"git cannot read {ref}"}
     tree, history, subjects = {}, {}, {}
     unchecked: list[str] = []
     msgs = [] if tree_only else messages(path)
     for i, p in enumerate(patterns(patterns_file), 1):
-        flags = ["-I", "-c", "-P"] + ([] if p.case_sensitive else ["-i"])  # Perl regexes: \b and \d work everywhere
-        hits = run(["git", "grep", *flags, p.regex, ref, "--", ".", *LOCKFILES], path).stdout.splitlines()
-        files = {h.split(":", 2)[1]: int(h.rsplit(":", 1)[1]) for h in hits if h.count(":") >= 2}
+        flags = ["-I", "-c", "-z", "-P"] + ([] if p.case_sensitive else ["-i"])  # Perl: \b and \d work everywhere
+        # -e: without it a pattern such as -----BEGIN is read as an option, and git fails
+        r = run(["git", "grep", *flags, "-e", p.regex, ref, "--", ".", *LOCKFILES], path)
+        if r.returncode > 1 and readable:
+            raise ValueError(f"git cannot run scrub pattern p{i}, so nobody looked for it: correct the patterns file")
+        files = {name[len(ref) + 1:]: int(n) for name, n in re.findall(r"(.+?)\0(\d+)\n", r.stdout, re.S)}
         if files:
             tree[f"p{i}"] = files
         if tree_only:
             continue
         # -m: without it git log makes no diff for a merge commit, so text added in one is never seen
-        log = ["git", "log", "--all", "-m", "--format=%h", "-E", f"-G{ere(p.regex)}"]
-        r = run(log + ([] if p.case_sensitive else ["--regexp-ignore-case"]), path)
-        if r.returncode or "(?" in ERE_TOKEN.sub("x", p.regex):  # POSIX has no (?=, (?<= or (?i): nobody looked
+        posix = ere(p.regex)
+        log = ["git", "log", "--all", "-m", "--format=%h", "-E", f"-G{posix}"]
+        r = run(log + ([] if p.case_sensitive else ["--regexp-ignore-case"]), path) if posix is not None else None
+        if r is None or r.returncode:  # nobody looked
             unchecked.append(f"p{i}")
-        n = len(set(r.stdout.split()))
-        if n:
-            history[f"p{i}"] = n
-        rx = re.compile(python_regex(p.regex, p.case_sensitive), re.M)  # ^ and $ match on each line, as in git grep
+        elif r.stdout:
+            history[f"p{i}"] = len(set(r.stdout.split()))
+        try:
+            rx = re.compile(python_regex(p.regex, p.case_sensitive), re.M)  # ^ and $ match on each line, as in git grep
+        except (re.error, ValueError) as exc:
+            raise ValueError(f"scrub pattern p{i} cannot run over the commit messages: {exc}") from None
         m = sum(1 for msg in msgs if rx.search(msg))
         if m:
             subjects[f"p{i}"] = m

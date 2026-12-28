@@ -50,7 +50,7 @@ def checks(scan: dict, facts: dict | None = None, scrub: dict | None = None, kin
                       "gh repo edit <owner>/<name> --description \"...\" --add-topic ... (three topics or more)"))
     else:
         out.append(Check("description and topics", "unknown", "Run with gh signed in to read GitHub's facts."))
-    if scrub is None:
+    if scrub is None or "error" in scrub:
         out.append(Check("scrub clean", "unknown", "Run fleet-audit scrub <path> --patterns <file>."))
     else:
         out.append(_c("scrub clean", not scrub.get("tree") and not scrub.get("secrets"),

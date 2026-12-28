@@ -27,7 +27,8 @@ class HookTargetTest(unittest.TestCase):
             leaky, clean, pats = repos.leaky(t), repos.bare(t), repos.patterns_file(t)
             for command in (f"git -C {leaky} push", "git -C ../leaky push", f"cd {leaky} && git push",
                             f'cd "{leaky}"; git push origin main', f"cd {t}\ncd leaky\ngit push",
-                            f"cd {t};cd leaky;git push", f"cd {leaky} || exit 1; git push"):
+                            f"cd {t};cd leaky;git push", f"cd {leaky} || exit 1; git push",
+                            f"git -c a.b='c d' --no-pager -C {t} -C leaky push", f"cd {leaky} && /usr/bin/git -P push"):
                 out = fire(command, clean, pats)
                 self.assertEqual(out.returncode, 2, command)
                 self.assertIn("p1 in notes.txt", out.stderr)

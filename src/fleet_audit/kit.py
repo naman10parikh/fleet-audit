@@ -45,7 +45,7 @@ def kit(path: str | Path, facts: dict, owner: str, author: str, dry_run: bool = 
         if not dry_run:
             target = path / rel
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8")
+            target.write_text(text, encoding="utf-8", newline="")
 
     texts = {"LICENSE": MIT.format(year=year, author=author), "SECURITY.md": SECURITY, "CONTRIBUTING.md": CONTRIBUTING,
              "CODE_OF_CONDUCT.md": CONDUCT}
@@ -90,15 +90,17 @@ def kit(path: str | Path, facts: dict, owner: str, author: str, dry_run: bool = 
                 "skills": [{"id": s["path"].split("/")[-2], "name": s["path"].split("/")[-2], "description": s.get("what", "")}
                            for s in (facts.get("skills") or [])[:20]]}, indent=2) + "\n", "A2A agent card")
     readme_path = path / "README.md"
-    readme = readme_path.read_text(encoding="utf-8") if readme_path.exists() else f"# {name}\n"
-    if not re.search(r"^# ", readme, re.M):
-        readme = f"# {name}\n\n" + readme
+    # bytes, because read_text() changes Windows line ends
+    before = readme_path.read_bytes().decode("utf-8") if readme_path.exists() else ""
+    readme = before or f"# {name}\n"
+    if not re.search(r"^\ufeff?# ", readme, re.M):
+        readme = f"# {name}\n\n".replace("\n", "\r\n" if "\r\n" in readme else "\n") + readme
     has_license = bool(re.search(r"^#{1,3} .*licen[cs]e", outside_blocks(readme), re.I | re.M))
     readme = place(readme, "header", header_block(owner, name, facts, path), "after-title")
     readme = place(readme, "use", use_block(owner, name, facts, path), "before-first-section")
     if facts.get("components"):
         readme = place(readme, "anatomy", anatomy_block(facts), "end")
     readme = place(readme, "footer", footer_block(owner, name, facts, path, author, has_license), "end")
-    if not readme_path.exists() or readme != readme_path.read_text(encoding="utf-8"):
+    if readme != before:
         write("README.md", readme, "README blocks")
     return actions
