@@ -10,6 +10,7 @@ that cannot be used, because then nobody looked. It changes no file.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -30,7 +31,7 @@ except ImportError:  # running from a clone or the plugin folder: use the source
 ARG = r"""(?:"[^"]*"|'[^']*'|[^\s;&|()"'])+"""
 GIT_DIR = rf"(?:--git-dir[=\s]\s*|GIT_DIR=)({ARG})"
 # a quote can stand before git, as in sh -c 'git push'; the words after push are read up to the end of the command
-PUSH = re.compile(rf"""(?:^|[;&|(\s/"'])((?:GIT_DIR={ARG}\s+(?:\w+={ARG}\s+)*)?)git"""
+PUSH = re.compile(rf"""(?:^|[;&|(\s/"'`\\])((?:GIT_DIR={ARG}\s+(?:\w+={ARG}\s+)*)?)git"""
                   rf"""((?:\s+-[Cc]\s+{ARG}|\s+--(?:git-dir|work-tree|namespace)\s+{ARG}|\s+-[\w-]+(?:={ARG})?)*)"""
                   rf"""\s+push\b((?:[^\S\n]+{ARG}|\\\n)*)""")
 WITH_VALUE = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
@@ -43,12 +44,18 @@ def named(words: str) -> list[str]:
     for word in (w.strip("\"'") for w in re.findall(ARG, words)):
         if skip or word in WITH_VALUE:
             skip = not skip
+        elif word in ("--delete", "-d"):  # takes the named refs down, and sends nothing
+            return []
         elif word in ("--all", "--branches", "--mirror", "--tags", "--follow-tags"):
-            found += ["refs/tags/*"] if "tags" in word else ["refs/heads/*"] + ["refs/tags/*"] * (word == "--mirror")
+            found += ["refs/tags/*"] if "tags" in word else ["refs/*"] if word == "--mirror" else ["refs/heads/*"]
         elif word != "\\" and not re.match(r"-|\d*[<>]", word):  # 2>&1 is no branch
             plain.append(word)
-    refs = [w for w in plain[1:] if w != "tag"]  # the first one is the remote
-    return found + [src for src in (r.lstrip("+").split(":")[0] for r in refs) if src]  # :name deletes, and sends nothing
+    refs = [w.lstrip("+") for w in plain[1:] if w != "tag"]  # the first one is the remote
+    if any(re.search(r"[$`]", r.split(":")[0]) for r in refs):  # a name in a variable can be any branch or tag
+        found += ["refs/heads/*", "refs/tags/*"]
+    if ":" in refs:  # sends every branch that the other side has too
+        found += ["refs/heads/*"]
+    return found + [src for src in (r.split(":")[0] for r in refs) if src and not re.search(r"[$`]", src)]  # :name deletes, and sends nothing
 
 
 def pushes(command: str, cwd: Path) -> list[tuple[Path, list[str]]]:
@@ -59,7 +66,7 @@ def pushes(command: str, cwd: Path) -> list[tuple[Path, list[str]]]:
         where = cwd
         steps = [cd[1] for cd in CD.finditer(command, 0, push.start(2))] + re.findall(rf"\s-C\s+({ARG})", push[2])
         for step in steps + re.findall(GIT_DIR, push[1] + push[2])[-1:]:
-            where = where / os.path.expanduser(step.strip("\"'"))
+            where = where / os.path.expanduser(os.path.expandvars(step.strip("\"'")))
         if where.is_dir():
             found.append((where, named(push[3])))
     return found
@@ -71,7 +78,8 @@ def git(folder: str | Path, *args: str) -> str:
 
 def commits(top: str, names: list[str]) -> list[str]:
     """HEAD, then each named ref that holds another commit."""
-    refs = [r for n in names for r in (git(top, "for-each-ref", "--format=%(refname)", n).split() if "*" in n else [n])]
+    every = git(top, "for-each-ref", "--format=%(refname)").split()  # its own * stops at a slash, and misses feature/x
+    refs = [r for n in names for r in (fnmatch.filter(every, n) if "*" in n else [n])]
     seen = {git(top, "rev-parse", "-q", "--verify", "HEAD^{commit}"): "HEAD"}
     for ref in refs:
         if commit := git(top, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}"):
@@ -109,7 +117,8 @@ def main() -> int:
             continue
         hits = "; ".join(f"{k} in {', '.join(sorted(v))}" for k, v in result["tree"].items())
         print(f"fleet-audit blocked this push: the committed tree of {Path(top).name} ({ref}) matches scrub patterns ({hits}). "
-              "Remove those lines, commit, and push again. The matched text is not shown.", file=sys.stderr)
+              "Take them out of every commit that is not pushed yet (git commit --amend, or a rebase): a new commit on top "
+              "leaves them in the one before, and the push sends both. The matched text is not shown.", file=sys.stderr)
         return 2
     return 0
 

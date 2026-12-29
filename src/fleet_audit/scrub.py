@@ -28,7 +28,7 @@ from pathlib import Path
 from .gitutil import default_ref, is_repo, run
 from .gitutil import tree as tree_names
 
-LOCKFILES = [":!*.lock", ":!pnpm-lock.yaml", ":!package-lock.json"]
+LOCKFILES = [":!*.lock", ":!pnpm-lock.yaml", ":!package-lock.json"]  # left out of the tree part, and named as not read
 POSIX = {"[:space:]": r"\s", "[:digit:]": "0-9", "[:alpha:]": "A-Za-z", "[:alnum:]": "A-Za-z0-9", "[:upper:]": "A-Z",
          "[:lower:]": "a-z"}
 
@@ -160,6 +160,14 @@ def matching(texts: list[str], p: Pattern) -> dict[int, str]:
     return found
 
 
+def hide(names: list[str], every: list[Pattern]) -> list[str]:
+    """The names with every match of every pattern cut out: a file that p2 found can be named after p1."""
+    for p in every:
+        cut = matching(names, p)
+        names = [cut.get(i, name) for i, name in enumerate(names)]
+    return names
+
+
 def gitleaks(path: Path, ref: str) -> dict:
     """Secrets over the whole history, redacted. The repository's own .gitleaks.toml (read from the ref, so a bare
     mirror works too) is honoured."""
@@ -204,8 +212,9 @@ def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_
     msgs = [] if tree_only else messages(path)
     names, people = {}, {}
     past = [] if tree_only else past_names(path)
-    who = [] if tree_only else [x for x in run(["git", "log", "--all", "--format=%an <%ae> %cn <%ce>"], path,
-                                               errors="as-latin-1").stdout.split("\n") if x]
+    who = [] if tree_only else [x for args in (["log", "--all", "--format=%an <%ae> %cn <%ce>"],
+                                               ["for-each-ref", "--format=%(taggername) %(taggeremail)", "refs/tags"])
+                                for x in run(["git", *args], path, errors="as-latin-1").stdout.split("\n") if x.strip()]
     files_now, links = tree_names(path, ref), link_targets(path, ref)
     # a .gitattributes can call a text file binary (people.csv -diff), and git would skip it: read it without them
     empty = run(["git", "hash-object", "-t", "tree", "/dev/null"], path).stdout.strip()
@@ -214,15 +223,16 @@ def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_
         git = ["git"]
     numbers = run([*git, "diff", "--numstat", "-z", "--no-renames", empty, ref], path).stdout
     unread = sorted(x[4:] for x in numbers.split("\0") if x.startswith("-\t-\t"))
-    for i, p in enumerate(patterns(patterns_file), 1):
+    every = patterns(patterns_file)
+    for i, p in enumerate(every, 1):
         r = run([*git, "grep", "-I", "-c", "-z", *perl(p), ref, "--", ".", *LOCKFILES], path)
         if r.returncode > 1 and readable:
             raise ValueError(f"git cannot run scrub pattern p{i}, so nobody looked for it: correct the patterns file")
         files = {name[len(ref) + 1:]: int(n) for name, n in re.findall(r"(.+?)\0(\d+)\n", r.stdout, re.S)}
         for i_link in matching(list(links.values()), p):
             files[list(links)[i_link]] = 1
-        for i_name, shown in matching(files_now, p).items():  # the name itself is a match, so it is not shown whole
-            files[shown] = files.get(shown, 0) + files.pop(files_now[i_name], 0) + 1
+        for i_name in matching(files_now, p):
+            files[files_now[i_name]] = files.get(files_now[i_name], 0) + 1
         if files:
             tree[f"p{i}"] = files
         if tree_only:
@@ -246,13 +256,19 @@ def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_
             names[f"p{i}"] = n
         if n := len(matching(who, p)):
             people[f"p{i}"] = n
-    result = {"name": path.name, "ref": ref, "tree": tree, "unread": unread}
-    if tree_only:
-        return result | {"tree_only": True, "clean": not tree}
+    shown = dict(zip(files_now, hide(files_now, every)))
+    for key, files in tree.items():
+        tree[key] = {}
+        for name, n in files.items():
+            tree[key][shown.get(name, name)] = tree[key].get(shown.get(name, name), 0) + n
+    result = {"name": path.name, "ref": ref, "tree": tree, "unread": sorted(shown.get(name, name) for name in unread)}
+    if tree_only:  # the history part reads lock files too, so only here did nobody look
+        locks = [f for f in files_now if f.endswith(".lock") or f in ("pnpm-lock.yaml", "package-lock.json")]
+        return result | {"tree_only": True, "lock_files": sorted(shown[f] for f in locks), "clean": not tree}
     result |= {"history_commits": history, "history_unchecked": unchecked, "message_commits": subjects,
                "names": names, "people_commits": people}
     leaks = {"secrets": None, "secret_rules": [], "gitleaks": "skipped"} if skip_leaks else gitleaks(path, ref)
-    result |= leaks
+    result |= leaks | {"secret_rules": hide(leaks["secret_rules"], every)}
     result["clean"] = (not tree and not history and not unchecked and not subjects and not names and not leaks["secrets"]
                        and leaks.get("gitleaks") != "failed")
     return result
@@ -263,7 +279,8 @@ def line(r: dict) -> str:
     if "error" in r:
         return f'{r["name"]:<22} {r["error"]}'
     tree = " ".join(f"{k}:{sum(v.values())}" for k, v in r["tree"].items()) or "0"
-    unread = f' (not read: {len(r["unread"])} binary)' if r.get("unread") else ""
+    skipped = [f"{len(r[k])} {what}" for k, what in (("unread", "binary"), ("lock_files", "lock")) if r.get(k)]
+    unread = f" (not read: {', '.join(skipped)})" if skipped else ""
     if r.get("tree_only"):
         return f'{r["name"]:<22} {"CLEAN" if r["clean"] else "DIRTY"} tree {tree}{unread}'
     hist = " ".join(f"{k}:{v}" for k, v in r["history_commits"].items()) or "0"
