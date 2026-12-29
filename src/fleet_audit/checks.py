@@ -53,7 +53,7 @@ def checks(scan: dict, facts: dict | None = None, scrub: dict | None = None, kin
     if scrub is None or "error" in scrub:
         out.append(Check("scrub clean", "unknown", "Run fleet-audit scrub <path> --patterns <file>."))
     else:
-        out.append(_c("scrub clean", not scrub.get("tree") and not scrub.get("secrets"),
+        out.append(_c("scrub clean" + " (files only)" * bool(scrub.get("tree_only")), not scrub.get("tree") and not scrub.get("secrets"),
                       "Remove every scrub hit from the tree; rotate a real secret before you remove it."))
     if kind == "list":
         return out

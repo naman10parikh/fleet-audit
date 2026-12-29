@@ -64,6 +64,18 @@ class HookRefsTest(unittest.TestCase):
                             f"GIT_DIR={repo}/.git git push", f'bash -c "git -C {repo} push"'):
                 self.assertEqual(fire(command, other, pats).returncode, 2, command)
 
+    def test_a_leak_on_a_branch_with_a_slash_stops_a_push_of_everything(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, pats = repos.bare(Path(tmp)), repos.patterns_file(Path(tmp))
+            repos.git(repo, "checkout", "-q", "-b", "fix/draft")
+            repos.commit_all(repo, {"notes.txt": f"contact {repos.EMAIL}\n"}, "draft")
+            repos.git(repo, "checkout", "-q", "main")
+            for push in ("push --all", "push --branches", "push --mirror", "push origin 'refs/heads/*'", "push origin :", 'push origin "$B"'):
+                self.assertEqual(fire(f"git {push}", repo, pats).returncode, 2, push)
+            self.assertIn("a new commit on top leaves them", fire("git push --all", repo, pats).stderr)
+            for push in ("push origin --delete fix/draft", "push -d origin fix/draft"):  # taking a leak down
+                self.assertEqual(fire(f"git {push}", repo, pats).returncode, 0, push)
+
     def test_a_push_that_nobody_could_read_is_stopped(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, pats = repos.bare(Path(tmp)), repos.patterns_file(Path(tmp))

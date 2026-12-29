@@ -12,6 +12,8 @@ from pathlib import Path
 from . import ROOT
 
 import repos
+from fleet_audit.checks import checks
+from fleet_audit.scan import scan_clone
 from fleet_audit.scrub import line, scrub
 
 
@@ -77,6 +79,29 @@ class EverythingPublishedTest(unittest.TestCase):
             self.assertEqual((r["unread"], r["people_commits"], r["clean"]), (["日本.bin"], {"p1": 1}, True))
             self.assertIn("people p1:1", line(r))
             self.assertIn("not read: 1 binary", line(r))
+
+    def test_a_check_of_the_files_alone_says_what_it_left_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, pats = repos.init(Path(tmp), "locks"), Path(tmp) / "p.txt"
+            pats.write_text("inner-registry\n")
+            repos.commit_all(repo, {"package-lock.json": "https://inner-registry/a\n", "web/uv.lock": "x\n", "a.txt": "plain\n"}, "first")
+            r = scrub(repo, pats, tree_only=True)
+            self.assertEqual((r["clean"], r["lock_files"]), (True, ["package-lock.json", "web/uv.lock"]))
+            self.assertIn("not read: 2 lock", line(r))
+            whole = scrub(repo, pats, skip_leaks=True)  # the history holds the same lock file
+            self.assertEqual((whole["clean"], whole["history_commits"]), (False, {"p1": 1}))
+            labels = [c.label for c in checks(scan_clone(repo, offline=True), scrub=r) if c.label.startswith("scrub")]
+            self.assertEqual(labels, ["scrub clean (files only)"])
+
+    def test_a_name_that_matches_is_hidden_wherever_it_is_listed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, pats = repos.init(Path(tmp), "hidden"), Path(tmp) / "p.txt"
+            pats.write_text("jane-doe\nplain\n")
+            (repo / "jane-doe.bin").write_bytes(b"a\0b")
+            repos.commit_all(repo, {"jane-doe.txt": "plain\n"}, "first")
+            r = scrub(repo, pats, skip_leaks=True)
+            self.assertEqual((r["tree"]["p2"], r["unread"]), ({"[removed].txt": 1}, ["[removed].bin"]))
+            self.assertNotIn("jane-doe", json.dumps(r))
 
     def test_an_accented_letter_is_found_in_the_other_case_in_any_locale(self):
         with tempfile.TemporaryDirectory() as tmp:

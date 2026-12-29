@@ -14,8 +14,8 @@ for every coding agent; Claude Code and Gemini CLI read it through `CLAUDE.md` a
   the fix), or is unknown (it needs a facts file, gh, or a scrub to decide).
 - **Scrub** it before it goes public: your patterns over the tree, the history, every commit and tag message and
   the names of files, branches and tags, and gitleaks over the history. Results name patterns by number and never
-  print the matched text. The scrub line also counts what it does not judge: binary files, which it cannot read
-  (`not read`), and commits whose author or committer matches (`people`). Look at those yourself.
+  print the matched text. The scrub line also counts what it does not judge: binary files, which it cannot read,
+  and with `--tree` the lock files it leaves out (`not read`), and commits whose author or committer matches (`people`). Look at those yourself.
 - **Fix** it: write the missing standard files and README blocks from a facts file.
 - **Plan the history:** rewrite a scratch mirror to drop internal notes and scrub hits, and prove it clean.
 - **Report** on many repositories in one Markdown page.

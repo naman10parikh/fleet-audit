@@ -7,8 +7,9 @@
   outside every repository; the fallback is `.fleet-audit/scrub-patterns.txt`, which git ignores) and blocks the push on a match, naming the pattern number and
   the file. It reads the session folder's repository and the one that the command names (`cd`, `-C`, `--git-dir`), at
   HEAD and at every branch or tag that the push names. With no patterns file it lets the push through. A push that
-  passes is not proof of a clean repository: the hook checks the tree only, not the history or commit messages, and it
-  does not see a push that a script, an alias or `gh` runs, or a branch name held in a shell variable. The plugin
+  passes is not proof of a clean repository: the hook checks the tree only, not lock files, the history or commit messages, and it
+  does not see a push that a script, an alias, `xargs` or `gh` runs. When a shell variable holds the branch name it reads
+  every branch and tag. The plugin
   ships the same hook in `hooks/hooks.json`, but not the two guards in `.claude/hooks/`.
 - **The MCP server.** `.mcp.json` runs the server from GitHub through `uvx`. To try your local changes, start Claude
   Code with `claude --mcp-config .mcp.dev.json`, which runs it from `src/`.
