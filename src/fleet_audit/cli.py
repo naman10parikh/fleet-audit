@@ -93,13 +93,16 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
-def facts_for(name: str, folder: str | None) -> dict:
+def facts_for(name: str, folder: str | None, required: bool = False) -> dict:
     if not folder:
         return {}
     base = Path(folder).expanduser()
     if not base.is_dir():
         raise FileNotFoundError(f"no facts folder at {base}")
     file = base / f"{name}.json"
+    if required and not file.exists():
+        raise FileNotFoundError(f"no facts file at {file}: the plan would keep the internal notes in every commit. "
+                                "Name it after the source, or write {} into it when there are none")
     return load_facts(file) if file.exists() else {}
 
 
@@ -183,8 +186,8 @@ def run(args: argparse.Namespace) -> tuple[int, dict]:
         return 0, {"files": len(actions), "dry_run": args.dry_run}
     if args.cmd == "history":
         out = args.out or tempfile.mkdtemp(prefix="fleet-audit-history-")
-        results = [plan(s, args.patterns, out, facts_for(Path(s).absolute().name.removesuffix(".git"), args.facts_dir))
-                   for s in args.sources]
+        facts = [facts_for(Path(s).absolute().name.removesuffix(".git"), args.facts_dir, required=True) for s in args.sources]
+        results = [plan(s, args.patterns, out, f) for s, f in zip(args.sources, facts)]
         print(json.dumps(results, indent=1))
         print(f"mirrors in {out}; nothing was pushed")
         bad = sum(1 for r in results if "error" in r or not (r.get("after") or {}).get("clean"))
