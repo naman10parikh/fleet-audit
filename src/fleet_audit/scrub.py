@@ -29,6 +29,7 @@ from .gitutil import default_ref, is_repo, run
 from .gitutil import tree as tree_names
 
 LOCKFILES = [":!*.lock", ":!pnpm-lock.yaml", ":!package-lock.json"]  # left out of the tree part, and named as not read
+
 POSIX = {"[:space:]": r"\s", "[:digit:]": "0-9", "[:alpha:]": "A-Za-z", "[:alnum:]": "A-Za-z0-9", "[:upper:]": "A-Z",
          "[:lower:]": "a-z"}
 
@@ -136,6 +137,18 @@ def past_names(path: Path) -> list[str]:
     return sorted({*refs, *files.split("\0")} - {""})
 
 
+def is_lock(name: str) -> bool:
+    return name.endswith(".lock") or name in ("pnpm-lock.yaml", "package-lock.json")
+
+
+def without_attributes(path: Path) -> tuple[list[str], str]:
+    """git, and the empty tree it takes as the source of attributes: a .gitattributes can call a text file binary
+    (people.csv -diff), and git would skip it."""
+    empty = run(["git", "hash-object", "-t", "tree", "/dev/null"], path).stdout.strip()
+    git = ["git", f"--attr-source={empty}"]
+    return ["git"] if run([*git, "rev-parse"], path).returncode else git, empty  # git before 2.41 has no such option
+
+
 def link_targets(path: Path, ref: str) -> dict[str, str]:
     """What each symbolic link in the tree points to. git grep reads files only."""
     rows = re.findall(r"120000 blob (\w+)\t([^\0]+)\0", run(["git", "ls-tree", "-r", "-z", ref], path).stdout)
@@ -158,6 +171,29 @@ def matching(texts: list[str], p: Pattern) -> dict[int, str]:
         i = int(number) - 1
         found[i] = found.get(i, texts[i]).replace(match, "[removed]")
     return found
+
+
+def not_pushed(path: Path, patterns_file: str | Path, refs: list[str]) -> dict[str, list[str]]:
+    """The commits that no remote has yet and that hold a match, for each pattern. A push sends all of them, so a commit
+    that takes the text out again does not help. It reads the lines, the file names and the message that each adds, but
+    not who signed it (Co-Authored-By and the like): like an author, that is a person a commit carries, not a leak."""
+    git, _ = without_attributes(path)
+    log = run([*git, "-c", "core.quotePath=false", "log", "-m", "-p", "-U0", "--no-renames", "--no-color", "--no-ext-diff",
+               "--no-textconv", "--format=%x1e%h%n%B%x1f", *refs, "--not", "--remotes"], path)
+    if log.returncode:
+        raise ValueError("git cannot read the commits that are not pushed yet")
+    texts, owner = [], []
+    for part in re.split(r"\x1e(?=[0-9a-f]{4,64}\n)", log.stdout)[1:]:
+        head, _, diff = part.partition("\x1f")
+        commit, *lines = [line for line in head.split("\n") if not re.match(r"[\w-]+-by: ", line, re.I)]
+        for file in re.split(r"^diff --git ", diff, flags=re.M)[1:]:
+            name = re.search(r"^\+\+\+ b/(.*?)\t?$", file, re.M)
+            if not (name and is_lock(name[1])):
+                lines += [line[1:] for line in file.split("\n") if line.startswith("+")]
+        texts += lines
+        owner += [commit] * len(lines)
+    found = {f"p{i}": sorted({owner[n] for n in matching(texts, p)}) for i, p in enumerate(patterns(patterns_file), 1)}
+    return {number: commits for number, commits in found.items() if commits}
 
 
 def hide(names: list[str], every: list[Pattern]) -> list[str]:
@@ -216,11 +252,7 @@ def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_
                                                ["for-each-ref", "--format=%(taggername) %(taggeremail)", "refs/tags"])
                                 for x in run(["git", *args], path, errors="as-latin-1").stdout.split("\n") if x.strip()]
     files_now, links = tree_names(path, ref), link_targets(path, ref)
-    # a .gitattributes can call a text file binary (people.csv -diff), and git would skip it: read it without them
-    empty = run(["git", "hash-object", "-t", "tree", "/dev/null"], path).stdout.strip()
-    git = ["git", f"--attr-source={empty}"]
-    if run([*git, "rev-parse"], path).returncode:  # git before 2.41
-        git = ["git"]
+    git, empty = without_attributes(path)
     numbers = run([*git, "diff", "--numstat", "-z", "--no-renames", empty, ref], path).stdout
     unread = sorted(x[4:] for x in numbers.split("\0") if x.startswith("-\t-\t"))
     every = patterns(patterns_file)
@@ -263,7 +295,7 @@ def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_
             tree[key][shown.get(name, name)] = tree[key].get(shown.get(name, name), 0) + n
     result = {"name": path.name, "ref": ref, "tree": tree, "unread": sorted(shown.get(name, name) for name in unread)}
     if tree_only:  # the history part reads lock files too, so only here did nobody look
-        locks = [f for f in files_now if f.endswith(".lock") or f in ("pnpm-lock.yaml", "package-lock.json")]
+        locks = [f for f in files_now if is_lock(f)]
         return result | {"tree_only": True, "lock_files": sorted(shown[f] for f in locks), "clean": not tree}
     result |= {"history_commits": history, "history_unchecked": unchecked, "message_commits": subjects,
                "names": names, "people_commits": people}

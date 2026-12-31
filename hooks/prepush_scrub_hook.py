@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""A Claude Code PreToolUse hook: before a `git push`, scrub the repository's tree with your patterns file, and
-block the push when a pattern matches. It reads HEAD and every branch or tag that the push names.
+"""A Claude Code PreToolUse hook: before a `git push`, scrub what it sends with your patterns file, and block the push
+when a pattern matches. It reads the tree of HEAD and of every branch or tag that the push names, and what each commit
+that no remote has yet adds: lines, file names and its message.
 
 The patterns file is $FLEET_AUDIT_PATTERNS, else .fleet-audit/scrub-patterns.txt inside the repository (keep that
-folder out of git). With no patterns file, the push goes ahead. A match exits 2 with the pattern numbers and the
-file names, never the matched text; that blocks the command and tells the agent what to fix. So does a patterns file
+folder out of git). With no patterns file, the push goes ahead. A match exits 2 with the pattern numbers and the file
+or commit names, never the matched text; that blocks the command and tells the agent what to fix. So does a patterns file
 that cannot be used, because then nobody looked. It changes no file.
 """
 
@@ -23,10 +24,10 @@ if {"-h", "--help"} & set(sys.argv[1:]):
     raise SystemExit(0)
 
 try:
-    from fleet_audit.scrub import scrub
+    from fleet_audit.scrub import not_pushed, scrub
 except ImportError:  # running from a clone or the plugin folder: use the source beside this file
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from fleet_audit.scrub import scrub
+    from fleet_audit.scrub import not_pushed, scrub
 
 ARG = r"""(?:"[^"]*"|'[^']*'|[^\s;&|()"'])+"""
 GIT_DIR = rf"(?:--git-dir[=\s]\s*|GIT_DIR=)({ARG})"
@@ -87,6 +88,11 @@ def commits(top: str, names: list[str]) -> list[str]:
     return [ref for commit, ref in seen.items() if commit or len(seen) == 1]
 
 
+def stop(why: str) -> int:
+    print(f"fleet-audit blocked this push{why}", file=sys.stderr)
+    return 2
+
+
 def main() -> int:
     try:
         payload = json.load(sys.stdin)
@@ -101,25 +107,30 @@ def main() -> int:
         # inside a .git folder and in a bare repository there is no top level: use the git folder itself
         if top := git(folder, "rev-parse", "--show-toplevel") or git(folder, "rev-parse", "--absolute-git-dir"):
             todo.setdefault(top, []).extend(names)
-    for top, ref in [(top, ref) for top, names in todo.items() for ref in commits(top, names)]:
+    for top, names in todo.items():
         patterns = Path(os.environ.get("FLEET_AUDIT_PATTERNS") or Path(top) / ".fleet-audit" / "scrub-patterns.txt")
         if not patterns.expanduser().is_file():
             continue
+        refs = commits(top, names)
         try:
-            result = scrub(top, patterns, tree_only=True, ref=ref)
+            for ref in refs:
+                result = scrub(top, patterns, tree_only=True, ref=ref)
+                if "error" in result:  # nobody looked
+                    return stop(f", because it cannot read it: {result['error']}")
+                if not result["clean"]:
+                    hits = "; ".join(f"{k} in {', '.join(sorted(v))}" for k, v in result["tree"].items())
+                    return stop(f": the committed tree of {Path(top).name} ({ref}) matches scrub patterns ({hits}). "
+                                "Take them out of every commit that is not pushed yet (git commit --amend, or a rebase): a new "
+                                "commit on top leaves them in the one before, and the push sends both. The matched text is not shown.")
+            held = not_pushed(Path(top), patterns, refs)
         except (OSError, ValueError) as exc:
-            print(f"fleet-audit blocked this push, because it cannot use the patterns file: {exc}", file=sys.stderr)
-            return 2
-        if "error" in result:  # nobody looked
-            print(f"fleet-audit blocked this push, because it cannot read it: {result['error']}", file=sys.stderr)
-            return 2
-        if result["clean"]:
-            continue
-        hits = "; ".join(f"{k} in {', '.join(sorted(v))}" for k, v in result["tree"].items())
-        print(f"fleet-audit blocked this push: the committed tree of {Path(top).name} ({ref}) matches scrub patterns ({hits}). "
-              "Take them out of every commit that is not pushed yet (git commit --amend, or a rebase): a new commit on top "
-              "leaves them in the one before, and the push sends both. The matched text is not shown.", file=sys.stderr)
-        return 2
+            return stop(f", because it cannot use the patterns file: {exc}")
+        if held:
+            hits = "; ".join(f"{k} in {', '.join(v)}" for k, v in held.items())
+            return stop(f": commits of {Path(top).name} that are not pushed yet match scrub patterns in a line, a file name or "
+                        f"the message ({hits}). The files are clean now, but the push sends these commits too. Make them again "
+                        "without the text, for example with git reset --soft to the last pushed commit and a new commit. The "
+                        "matched text is not shown.")
     return 0
 
 
