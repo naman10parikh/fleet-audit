@@ -1,5 +1,5 @@
 {
-  "description": "fleet-audit pre-push scrub: before a git push, scrub the committed tree with your patterns file and block the push on a match.",
+  "description": "fleet-audit pre-push scrub: before a git push, scrub what it sends with your patterns file and block the push on a match.",
   "hooks": {
     "PreToolUse": [
       {
