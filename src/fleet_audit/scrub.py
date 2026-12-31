@@ -173,13 +173,13 @@ def matching(texts: list[str], p: Pattern) -> dict[int, str]:
     return found
 
 
-def not_pushed(path: Path, patterns_file: str | Path, refs: list[str]) -> dict[str, list[str]]:
-    """The commits that no remote has yet and that hold a match, for each pattern. A push sends all of them, so a commit
-    that takes the text out again does not help. It reads the lines, the file names and the message that each adds, but
+def not_pushed(path: Path, patterns_file: str | Path, refs: list[str], remote: str) -> dict[str, list[str]]:
+    """The commits that the remote does not have yet and that hold a match, for each pattern. A push sends all of them, so
+    a commit that takes the text out again does not help. It reads the lines, the file names and the message that each adds, but
     not who signed it (Co-Authored-By and the like): like an author, that is a person a commit carries, not a leak."""
     git, _ = without_attributes(path)
     log = run([*git, "-c", "core.quotePath=false", "log", "-m", "-p", "-U0", "--no-renames", "--no-color", "--no-ext-diff",
-               "--no-textconv", "--format=%x1e%h%n%B%x1f", *refs, "--not", "--remotes"], path)
+               "--no-textconv", "--format=%x1e%h%n%B%x1f", *refs, "--not", f"--remotes={remote}"], path)
     if log.returncode:
         raise ValueError("git cannot read the commits that are not pushed yet")
     texts, owner = [], []

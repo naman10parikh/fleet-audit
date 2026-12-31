@@ -153,7 +153,7 @@ deletes a file and never commits. In the MCP server, the kit is a dry run until 
 file names, replaces every pattern, and scrubs the result. Pushing that history is left to a person.
 
 **The hook.** In Claude Code, a pre-push hook scrubs the committed tree of HEAD and of every branch or tag that the
-push names, and every commit that no remote has yet, and blocks the push on a match.
+push names, and every commit that the remote does not have yet, and blocks the push on a match.
 
 **The loop.** Every night a scheduled job runs the evals, audits and scrubs this repository, and writes proposals
 to one issue. It never commits; a person makes every change.
