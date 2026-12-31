@@ -16,12 +16,14 @@ class HookNotPushedTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         t = Path(tmp.name)
         self.repo, self.pats = repos.bare(t), repos.patterns_file(t)
-        repos.git(t, "init", "-q", "--bare", "-b", "main", "remote.git")
-        repos.git(self.repo, "remote", "add", "origin", str(t / "remote.git"))
+        self.urls = {name: str(t / f"{name}.git") for name in ("origin", "public")}
+        for name, url in self.urls.items():
+            repos.git(t, "init", "-q", "--bare", "-b", "main", url)
+            repos.git(self.repo, "remote", "add", name, url)
         repos.git(self.repo, "push", "-q", "origin", "main")
 
-    def push(self):
-        return fire("git push origin main", self.repo, self.pats)
+    def push(self, words="origin main"):
+        return fire(f"git push {words}", self.repo, self.pats)
 
     def commit(self, files, message="work"):
         repos.commit_all(self.repo, files, message)
@@ -31,7 +33,7 @@ class HookNotPushedTest(unittest.TestCase):
         self.commit({"notes.txt": "contact us\n"})
         out = self.push()
         self.assertEqual(out.returncode, 2)
-        self.assertIn("not pushed yet", out.stderr)
+        self.assertIn("does not have yet", out.stderr)
         self.assertNotIn(repos.EMAIL, out.stderr)
         repos.git(self.repo, "reset", "-q", "--soft", "origin/main")  # what the message tells the agent to do
         self.commit({})
@@ -62,6 +64,19 @@ class HookNotPushedTest(unittest.TestCase):
         repos.git(self.repo, "push", "-q", "origin", "main")
         self.commit({"poetry.lock": f"{repos.EMAIL}\n"}, f"work\n\nCo-Authored-By: Jane <{repos.EMAIL}>")
         self.assertEqual(self.push().returncode, 0)
+
+    def test_what_one_remote_has_is_still_new_to_another(self):
+        self.commit({"notes.txt": f"contact {repos.EMAIL}\n"})
+        self.commit({"notes.txt": "contact us\n"})
+        repos.git(self.repo, "push", "-q", "origin", "main")
+        for words in ("", "origin", "origin main", self.urls["origin"], "--repo=origin"):
+            self.assertEqual(self.push(words).returncode, 0, words)
+        for words in ("public", "public main", f"{self.urls['public']} main", "--repo public", "https://example.org/x.git main", '"$R" main'):
+            self.assertEqual(self.push(words).returncode, 2, words)
+        repos.git(self.repo, "config", "remote.pushDefault", "public")  # where a bare push goes now
+        self.assertEqual(self.push("").returncode, 2)
+        repos.git(self.repo, "push", "-q", "public", "main")
+        self.assertEqual(self.push("public main").returncode, 0)
 
 
 if __name__ == "__main__":
