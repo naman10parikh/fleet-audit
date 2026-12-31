@@ -78,6 +78,10 @@ class HookNotPushedTest(unittest.TestCase):
         repos.git(self.repo, "push", "-q", "public", "main")
         self.assertEqual(self.push("public main").returncode, 0)
 
+    def test_a_session_in_a_folder_without_a_commit_does_not_stop_a_push_elsewhere(self):
+        empty = repos.init(self.repo.parent, "empty")
+        self.assertEqual(fire(f"git -C {self.repo} push origin main", empty, self.pats).returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

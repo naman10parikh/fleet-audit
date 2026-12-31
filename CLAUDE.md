@@ -7,10 +7,10 @@
   repository; the fallback is `.fleet-audit/scrub-patterns.txt`, which git ignores) and blocks the push on a match,
   naming the pattern number and the file or the commit. It reads the session folder's repository and the one that the
   command names (`cd`, `-C`, `--git-dir`): the tree at HEAD and at every branch or tag that the push names, and the
-  lines, file names and message of each commit that this remote does not have yet. So a new commit that takes the text
-  out does not open the push: make the old one again without it. With no patterns file it lets the push through. A push
+  lines, file names and message of each commit that this remote does not have yet, without the lines that say who signed
+  it. So a new commit that takes the text out does not open the push: make the old one again without it. With no patterns file it lets the push through. A push
   that passes is not proof of a clean repository: the hook does not read lock files, binary files, the message of a tag or
-  what this remote already has, and it does not see a push that a script, an alias or `gh` runs. Of a push through `xargs` it reads HEAD only.
+  a commit that this remote already has, and it does not see a push that a script, an alias or `gh` runs. Of a push through `xargs` it reads HEAD only.
   When a shell variable holds the branch name it reads every branch and tag. The plugin ships the same hook in
   `hooks/hooks.json`, but not the two guards in `.claude/hooks/`.
 - **The MCP server.** `.mcp.json` runs the server from GitHub through `uvx`. To try your local changes, start Claude

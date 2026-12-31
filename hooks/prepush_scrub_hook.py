@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A Claude Code PreToolUse hook: before a `git push`, scrub what it sends with your patterns file, and block the push
 when a pattern matches. It reads the tree of HEAD and of every branch or tag that the push names, and what each commit
-that the remote does not have yet adds: lines, file names and its message.
+that the remote does not have yet adds: lines, file names and its message, without the lines that say who signed it.
 
 The patterns file is $FLEET_AUDIT_PATTERNS, else .fleet-audit/scrub-patterns.txt inside the repository (keep that
 folder out of git). With no patterns file, the push goes ahead. A match exits 2 with the pattern numbers and the file
@@ -132,14 +132,14 @@ def main() -> int:
                     hits = "; ".join(f"{k} in {', '.join(sorted(v))}" for k, v in result["tree"].items())
                     return stop(f": the committed tree of {Path(top).name} ({ref}) matches scrub patterns ({hits}). "
                                 "Take them out of every commit that is not pushed yet (git commit --amend, or a rebase): a new "
-                                "commit on top leaves them in the one before, and the push sends both. The matched text is not shown.")
+                                "commit on top leaves them in the one before, and a push sends every commit. The matched text is not shown.")
             held = not_pushed(Path(top), patterns, refs, other)
         except (OSError, ValueError) as exc:
-            return stop(f", because it cannot use the patterns file: {exc}")
+            return stop(f", because it could not look: {exc}")
         if held:
             hits = "; ".join(f"{k} in {', '.join(v)}" for k, v in held.items())
             return stop(f": commits of {Path(top).name} that this remote does not have yet match scrub patterns in a line, a file "
-                        f"name or the message ({hits}). The files are clean now, but the push sends these commits too. Make them "
+                        f"name or the message ({hits}). The files are clean now, but a push sends every commit. Make them "
                         "again without the text: git reset --soft to the last pushed commit and one new commit, or a clean copy of "
                         "an older history with `fleet-audit history`. The matched text is not shown.")
     return 0

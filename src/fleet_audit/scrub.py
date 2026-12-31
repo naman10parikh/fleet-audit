@@ -181,6 +181,8 @@ def not_pushed(path: Path, patterns_file: str | Path, refs: list[str], remote: s
     log = run([*git, "-c", "core.quotePath=false", "log", "-m", "-p", "-U0", "--no-renames", "--no-color", "--no-ext-diff",
                "--no-textconv", "--format=%x1e%h%n%B%x1f", *refs, "--not", f"--remotes={remote}"], path)
     if log.returncode:
+        if not run(["git", "rev-list", "-n1", "--all"], path).stdout:  # no commit at all: a push has nothing to send
+            return {}
         raise ValueError("git cannot read the commits that are not pushed yet")
     texts, owner = [], []
     for part in re.split(r"\x1e(?=[0-9a-f]{4,64}\n)", log.stdout)[1:]:
