@@ -23,6 +23,16 @@ class GitleaksFailureTest(unittest.TestCase):
             self.assertIsNone(r["secrets"])
             self.assertIn("secrets failed", line(r))
 
+    def test_without_gitleaks_it_is_never_clean_unless_secrets_are_left_out_on_purpose(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            repo, pats = repos.bare(t), repos.patterns_file(t)
+            with mock.patch("fleet_audit.scrub.shutil.which", return_value=None):
+                r = scrub(repo, pats)
+                self.assertFalse(r["clean"])
+                self.assertIn("secrets not installed", line(r))
+                self.assertTrue(scrub(repo, pats, skip_leaks=True)["clean"])
+
 
 if __name__ == "__main__":
     unittest.main()
