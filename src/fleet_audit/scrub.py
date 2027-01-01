@@ -304,7 +304,7 @@ def scrub(path: str | Path, patterns_file: str | Path, head: bool = False, tree_
     leaks = {"secrets": None, "secret_rules": [], "gitleaks": "skipped"} if skip_leaks else gitleaks(path, ref)
     result |= leaks | {"secret_rules": hide(leaks["secret_rules"], every)}
     result["clean"] = (not tree and not history and not unchecked and not subjects and not names and not leaks["secrets"]
-                       and leaks.get("gitleaks") != "failed")
+                       and leaks.get("gitleaks") not in ("failed", "not installed"))  # --no-leaks leaves it out on purpose
     return result
 
 

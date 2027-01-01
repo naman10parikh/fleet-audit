@@ -17,8 +17,8 @@ of a private one, or when a leak is suspected.
    on a known hit before you trust a zero.
 2. **Scrub:** `fleet-audit scrub <path> --patterns <file>` checks the tree, the history, the messages of commits
    and tags, the names of files, branches and tags and, with gitleaks installed, secrets. Before a push, `--head --tree` checks the committed tree in seconds.
-   Do not trust CLEAN alone. `secrets not installed` or `secrets skipped` on the line means nobody looked for
-   secrets. `--tree` never looks for secrets, and its line does not say so; it leaves lock files out and counts them (`not read: 1 lock`). `unchecked p1` means the history search
+   Do not trust CLEAN alone. Without gitleaks the line says DIRTY and `secrets not installed`. With `--no-leaks` it says
+   `secrets skipped`, and nobody looked for them. `--tree` never looks for secrets, and its line does not say so; it leaves lock files out and counts them (`not read: 1 lock`). `unchecked p1` means the history search
    cannot run that pattern, so nobody looked for it there: write it in a simpler way. `names p1` is a branch, a tag
    or a file name that matches; the history plan does not rename those. `people p1` counts commits whose author or
    committer matches, and `not read: 2 binary` the files nobody could read. CLEAN does not cover those two. A pattern git cannot run at all,

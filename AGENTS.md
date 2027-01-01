@@ -1,7 +1,7 @@
 # AGENTS.md: how to use fleet-audit
 
 fleet-audit scans repositories for every surface coding agents need, checks them against one standard, scrubs them
-before they go public, and writes what is missing. Its persona is Muster. This file is the one set of instructions
+before they go public, and writes some of what is missing. Its persona is Muster. This file is the one set of instructions
 for every coding agent; Claude Code and Gemini CLI read it through `CLAUDE.md` and `GEMINI.md`.
 
 ## What it does
@@ -31,17 +31,17 @@ Without a clone: `uvx --from git+https://github.com/naman10parikh/fleet-audit fl
 | Command | What it does |
 | --- | --- |
 | `fleet-audit check [path] [--facts FILE] [--kind KIND] [--patterns FILE] [--head] [--offline] [--json]` | The checks for one repository. Exit 1 when one is missing. |
-| `fleet-audit scan [path ...] [--owner OWNER] [--clones DIR] [--out FILE] [--head] [--offline]` | Measure local clones, or every repository of a GitHub owner. |
+| `fleet-audit scan [path ...] [--owner OWNER] [--clones DIR] [--out FILE] [--head] [--offline]` | Measure local clones, or a GitHub owner's repositories that have a clone in `--clones`. |
 | `fleet-audit report path ... [--facts-dir DIR] [--kind KIND] [--out FILE] [--head] [--offline]` | One Markdown page over many repositories. |
-| `fleet-audit scrub path ... --patterns FILE [--head] [--tree] [--no-leaks] [--out FILE]` | Patterns, history, messages and secrets. Exit 1 when any is dirty. |
-| `fleet-audit kit [path] --facts FILE --owner OWNER --author NAME [--dry-run]` | Write what is missing. It never deletes and never commits. |
+| `fleet-audit scrub path ... --patterns FILE [--head] [--tree] [--no-leaks] [--out FILE]` | Patterns, history, messages and secrets. Exit 1 when any is dirty, and when gitleaks is not installed (`--no-leaks` leaves secrets out on purpose). With `--tree`, CLEAN covers only the files. |
+| `fleet-audit kit [path] --facts FILE --owner OWNER --author NAME [--dry-run]` | Write the missing standard files, not AGENTS.md or skills. It never deletes or commits. |
 | `fleet-audit history source ... --patterns FILE [--facts-dir DIR] [--out DIR]` | Rewrite a scratch mirror and scrub it. It pushes nothing. |
 | `fleet-audit route "TASK" [--json]` | The skill and the command for a task in plain words. |
 | `fleet-audit runs [--last N]` | The run log. |
 | `fleet-audit --help`, `fleet-audit --version` | Print help or the version, and nothing else. |
 
 `check`, `scan`, `report` and the tree part of `scrub` read the remote's default branch when it is known. Add `--head`
-to read your local commits. Uncommitted files never count.
+to read your local commits; `scan --owner` ignores it. Uncommitted files never count.
 
 Exit codes: 0 success; 1 a missing check, a dirty scrub, or a history plan that failed or is not clean; 2 an error,
 such as a missing patterns or facts file. A path that is not a repository gives 2 from `check` and 1 from `scrub`.
@@ -73,7 +73,7 @@ does exactly that. Tools:
 ## Files you give it
 
 - **A patterns file** for the scrub, kept outside every repository. `scrub-patterns.example.txt` shows the format.
-- **A facts file** per repository for the kit and the facts-based checks. `facts.example.json` shows the keys.
+- **A facts file** per repository for the kit and the facts-based checks. `facts.example.json` shows most of the keys.
 
 ## Verify a change
 
